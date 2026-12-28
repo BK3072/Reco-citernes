@@ -154,9 +154,13 @@ const VUES = {
     $('#avis').innerHTML = (attente ? '<div class="note"><b>Mise à jour prête.</b><button class="lien" id="maj">Installer maintenant</button></div>' : '')
       + (vieux ? `<div class="note ${retard ? 'r' : ''}"><b>${vieux} saisie${vieux > 1 ? 's' : ''} non sauvegardée${vieux > 1 ? 's' : ''}</b> hors du téléphone.<button class="lien" id="sv">Sauvegarder</button></div>` : '');
     if ($('#maj')) $('#maj').onclick = () => attente.postMessage('activer'); if ($('#sv')) $('#sv').onclick = sauvegarder;
-    let premierNum = null, dernier = 0;
-    const dessiner = async force => {
-      if (!force && Date.now() - dernier < 3000) return; dernier = Date.now();
+    let premierNum = null, dernier = 0, situe = false, tard = null;
+    let suite = Promise.resolve(); const dessiner = force => suite = suite.then(() => faire(force)).catch(e => echec('Liste', e));   // un dessin à la fois
+    const faire = async force => {
+      if (!$('#premiere')) return;
+      const attendre = 3000 - (Date.now() - dernier);   // au plus un dessin toutes les 3 s, sans jamais perdre la dernière position
+      if (!force && situe && attendre > 0){ tard ??= setTimeout(() => { tard = null; dessiner(); }, attendre); return; }
+      dernier = Date.now(); situe = !!pos;
       let l = tries().filter(c => onglet === 'faire' ? !faite(c.numero) : onglet === 'faites' ? faite(c.numero) : aCompleter(c.numero));
       if (pos) l = l.map(c => ({c, m: metres(pos, c), a: azimut(pos, c)})).sort((x, y) => x.m - y.m); else l = l.map(c => ({c}));
       $$('.onglets button').forEach(b => b.classList.toggle('on', b.dataset.o === onglet));
@@ -175,7 +179,7 @@ const VUES = {
         : p ? '' : `<p class="centre pt">${onglet === 'faire' ? 'Toutes les citernes sont contrôlées. Le rapport est dans le récapitulatif.' : 'Aucune citerne ici.'}</p>`;
     };
     $$('.onglets button').forEach(b => b.onclick = () => { onglet = b.dataset.o; mem.set('onglet', onglet); dessiner(true); });
-    surPosition(() => dessiner()); await dessiner(true);
+    surPosition(() => dessiner()); const q0 = quitter; quitter = () => { q0(); clearTimeout(tard); }; await dessiner(true);
   },
 
   /* Première ouverture */
