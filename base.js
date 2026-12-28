@@ -114,7 +114,8 @@ const Base = (() => {
   }
 
   /* ---------- Cartes hors réseau ---------- */
-  const reseau = {...Citernes.source};
+  const limite = (p, ms) => { let t; return Promise.race([p, new Promise((_, ko) => t = setTimeout(() => ko(new Error('délai dépassé')), ms))]).finally(() => clearTimeout(t)); };
+  const direct = Citernes.source.tuile, reseau = {...Citernes.source, tuile: (z, x, y) => limite(direct(z, x, y), 8000)};   // jamais d'attente sans fin
   async function tuile(z, x, y){
     const k = `${z}/${x}/${y}`, b = await lire('tuiles', k); if (b) return b;
     const n = await reseau.tuile(z, x, y); ecrire('tuiles', k, n).catch(() => {}); return n;
@@ -126,7 +127,15 @@ const Base = (() => {
     if (!dedans(pistes.emprise, o, s, e, n)) return reseau.pistes(o, s, e, n);
     return pistes.liste.filter(p => p.lignes.some(l => { let a = 999, b = 999, c = -999, d = -999; for (const [x, y] of l){ a = Math.min(a, x); c = Math.max(c, x); b = Math.min(b, y); d = Math.max(d, y); } return a <= e && c >= o && b <= n && d >= s; }));
   }
-  Object.assign(Citernes.source, {tuile, pistes: pistesDans});
+  async function tuileOuParent(z, x, y){ // morceau manquant : on agrandit celui du dessus, pour que la carte de la fiche existe toujours
+    let err; for (let k = 0; ; k++) try {
+      const b = await tuile(z - k, x >> k, y >> k); if (!k) return b;
+      const i = await createImageBitmap(b), c = document.createElement('canvas'), n = 256 >> k; c.width = c.height = 256;
+      c.getContext('2d').drawImage(i, (x & (1 << k) - 1) * n, (y & (1 << k) - 1) * n, n, n, 0, 0, 256, 256);
+      return await new Promise(ok => c.toBlob(ok));
+    } catch (e){ err ??= e; if (k > 3) throw err; }
+  }
+  Object.assign(Citernes.source, {tuile: tuileOuParent, pistes: pistesDans});
   const tx_ = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z), ty = (lat, z) => Math.floor((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** z);
   function secteur(citernes, marge = .015){ const la = citernes.map(c => c.lat), lo = citernes.map(c => c.lon); return [Math.min(...lo) - marge, Math.min(...la) - marge, Math.max(...lo) + marge, Math.max(...la) + marge]; }
   function tuilesUtiles(citernes){
@@ -143,12 +152,18 @@ const Base = (() => {
   async function preparerCartes(citernes, progres){
     const e = await etatCartes(citernes); let fait = e.total - e.manque.length, rate = 0;
     if (!e.pistes){ const b = secteur(citernes, .03), liste = await reseau.pistes(...b); pistes = {emprise: b, liste}; await ecrire('reglages', 'pistes', pistes); }
-    const file = [...e.manque]; progres(fait, e.total);
-    await Promise.all([1, 2, 3, 4].map(async () => { while (file.length && rate < 8){
-      const k = file.shift(), [z, x, y] = k.split('/').map(Number);
-      try { const b = await reseau.tuile(z, x, y); await ecrire('tuiles', k, b); progres(++fait, e.total); } catch { rate++; }
-    } }));
-    if (rate) throw new Error('réseau interrompu : relancez, le téléchargement reprendra où il en était');
+    let file = [...e.manque]; progres(fait, e.total);
+    for (let passe = 0; passe < 3 && file.length; passe++){   // un morceau qui ne répond pas est abandonné, puis redemandé à la passe suivante
+      const aRefaire = []; let suite = 0;
+      await Promise.all([1, 2, 3, 4].map(async () => { while (file.length && suite < 8){
+        const k = file.shift(), [z, x, y] = k.split('/').map(Number);
+        try { const b = await reseau.tuile(z, x, y); await ecrire('tuiles', k, b); suite = 0; progres(++fait, e.total); } catch { suite++; aRefaire.push(k); }
+      } }));
+      file = [...file, ...aRefaire]; if (suite >= 8) break;
+    }
+    rate = file.length;
+    if (rate > 5) throw new Error('réseau interrompu : relancez, le téléchargement reprendra où il en était');
+    return rate;
   }
 
   return {ouvrir, tx, lire, ecrire, oter, tous, cles, jeter, lireConstantes, ecrireXlsx, placer, sauvegarder, lireSauvegarde, restaurer, tuile, pistesDans, etatCartes, preparerCartes};

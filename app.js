@@ -414,7 +414,7 @@ async function importerModele(){
 let enTelechargement = false;
 async function telechargerCartes(){
   if (enTelechargement) return toast('Téléchargement déjà en cours'); enTelechargement = true;
-  try { await Base.preparerCartes(tries(), (a, b) => { toast(`Cartes : ${a} / ${b}`, 60000); const i = $('#bc i'); if (i) i.style.width = a / b * 100 + '%'; }); toast('✓ Cartes prêtes pour le hors réseau'); }
+  try { const rate = await Base.preparerCartes(tries(), (a, b) => { toast(`Cartes : ${a} / ${b}`, 60000); const i = $('#bc i'); if (i) i.style.width = a / b * 100 + '%'; }); toast('✓ Cartes prêtes pour le hors réseau' + (rate ? ` (${rate} morceau${rate > 1 ? 'x' : ''} sur le serveur sans réponse : zone un peu floue, sans gêne)` : '')); }
   catch (e){ echec('Cartes incomplètes', e); } finally { enTelechargement = false; }
 }
 
