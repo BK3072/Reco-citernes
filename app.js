@@ -64,13 +64,12 @@ function metres(a, b){ const x = (b.lat - a.lat) * RAD, y = (b.lon - a.lon) * RA
 function azimut(a, b){ const y = Math.sin((b.lon - a.lon) * RAD) * Math.cos(b.lat * RAD), x = Math.cos(a.lat * RAD) * Math.sin(b.lat * RAD) - Math.sin(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.cos((b.lon - a.lon) * RAD); return (Math.atan2(y, x) / RAD + 360) % 360; }
 const dist = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km';
 const rose = a => ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(a / 45) % 8];
-const fleche = a => `<svg class="fl" viewBox="0 0 24 24" style="transform:rotate(${Math.round(a)}deg)" aria-hidden="true"><path d="M12 2l7 19-7-5-7 5z" fill="#1e3a5f"/></svg>`;
+const fleche = a => `<svg class="fl" viewBox="0 0 24 24" style="transform:rotate(${Math.round(a)}deg)" aria-hidden="true"><path d="M12 1.500l7.500 20.500-7.500-4.500-7.500 4.500z"/></svg>`;
 async function eveil(oui){ try { if (oui && !veille){ veille = await navigator.wakeLock?.request('screen'); veille?.addEventListener('release', () => veille = null); } else if (!oui){ await veille?.release(); veille = null; } } catch {} }
 
 /* ---------- Photos ---------- */
 const urls = new Set();
 const url = b => { const u = URL.createObjectURL(b); urls.add(u); return u; };
-async function photoPour(n){ const p = await Base.lire('photos', cle(n)); if (p) return {b: p, a: annee}; const q = await Base.lire('photos', cle(n, annee - 1)); return q ? {b: q, a: annee - 1} : null; }
 async function garderPhoto(n, source){
   const b = await Citernes.photo(source, Citernes.RATIO_PHOTO), avant = await Base.lire('photos', cle(n));
   if (avant) await Base.jeter('photo', `Ancienne photo de la ${n} (${annee})`, {cle: cle(n), blob: avant});
@@ -100,7 +99,7 @@ const CoucheIGN = L.GridLayer.extend({createTile(p, fini){
 }});
 function plan(el, lat, lon, z){
   const m = L.map(el, {zoomControl: false, preferCanvas: true, maxZoom: 18, minZoom: 10, zoomSnap: 1}).setView([lat, lon], z);
-  L.control.zoom({position: 'topright', zoomInTitle: 'Zoomer', zoomOutTitle: 'Dézoomer'}).addTo(m); m.attributionControl.setPrefix('');
+  L.control.zoom({position: 'topright', zoomInText: I('plus'), zoomOutText: I('moins'), zoomInTitle: 'Zoomer', zoomOutTitle: 'Dézoomer'}).addTo(m); m.attributionControl.setPrefix('');
   new CoucheIGN({attribution: '© IGN', maxZoom: 18}).addTo(m);
   const g = L.layerGroup().addTo(m); let tour = 0;
   const tracer = async () => {
@@ -114,26 +113,49 @@ function plan(el, lat, lon, z){
     if (m.getZoom() >= 14) for (const p of l){ const x = p.lignes[0], c = x[x.length >> 1]; if (!p.num || vus.has(p.num) || !m.getBounds().contains([c[1], c[0]])) continue; vus.add(p.num);
       L.tooltip({permanent: true, direction: 'center', className: 'piste' + (/^Hors/.test(p.cat) ? ' hc' : ''), interactive: false}).setLatLng([c[1], c[0]]).setContent(esc(p.num)).addTo(g); }
   };
-  m.on('moveend', tracer); tracer(); return m;
+  m.on('moveend', tracer); m.on('unload', () => tour++); tracer(); return m;
 }
 
 /* ---------- Affichage ---------- */
-function vue(h){ $('#vue').innerHTML = h; }
-const tete = (t, sous = '', droite = '') => `<header><button class="retour" data-va="retour" aria-label="Retour">‹</button><div class="grand"><h1>${t}</h1>${sous ? `<div class="sous">${sous}</div>` : ''}</div>${droite}</header>`;
-const teteCiterne = c => `<header><button class="retour" data-va="retour" aria-label="Retour">‹</button><div class="grand"><span class="num xl">${c.numero}</span></div><div class="puce"><small>DFCI</small>${esc(c.carroyage)}</div><div class="puce v"><small>ATLAS</small>${esc(c.atlas) || '…'}</div></header>`;
+const TRACES = {
+  loupe: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>', carte: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/>', plus: '<path d="M12 4.5v15M4.5 12h15"/>', moins: '<path d="M4.5 12h15"/>',
+  fichier: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>', roue: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  retour: '<path d="M15 4.5L7.5 12l7.5 7.5"/>', soleil: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  galerie: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.6"/><path d="M4 18l6-5 4 3 3-3 4 4"/>', photo: '<path d="M4 7h3.5L9 4.5h6L16.5 7H20a1 1 0 011 1v11a1 1 0 01-1 1H4a1 1 0 01-1-1V8a1 1 0 011-1z"/><circle cx="12" cy="13" r="3.8"/>',
+  epingle: '<path d="M12 21.5C7.5 16.5 5 13 5 9.7a7 7 0 0114 0c0 3.3-2.5 6.800-7 11.800z"/><circle cx="12" cy="9.700" r="2.500"/>', alerte: '<path d="M12 3.500L2.500 20h19zM12 10v4.500M12 17.300v.1"/>', coche: '<path d="M5 12.500l4.500 4.500L19.500 7"/>', croix: '<path d="M6 6l12 12M18 6L6 18"/>', goutte: '<path d="M12 3c4 4.800 6 7.900 6 11a6 6 0 01-12 0c0-3.100 2-6.200 6-11z"/>',
+  cible: '<circle cx="12" cy="12" r="6"/><path d="M12 2.500v5M12 16.500v5M2.500 12h5M16.500 12h5"/>', cadre: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>', partage: '<path d="M12 15V3.500M7.500 7.500L12 3.500l4.500 4M5 11.500V20h14v-8.500"/>', telecharger: '<path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M4.500 20h15"/>', crayon: '<path d="M4 20l1-4.500L16.500 4 20 7.500 8.500 19z"/>', calendrier: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8.500 3v4M15.500 3v4"/>'
+};
+const I = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${TRACES[n]}</svg>`;
+function vue(h){ $('#vue').innerHTML = h; $('#vue').classList.toggle('avecbarre', !!$('nav')); }
+const eau = p => { $('#eau').style.height = Math.max(0, Math.min(.965, p)) * 100 + '%'; };
+const avancee = () => citernes.size ? tries().filter(c => faite(c.numero)).length / citernes.size : 0;
+const bSoleil = () => `<button class="carre" data-soleil aria-label="Affichage plein soleil" aria-pressed="${document.body.classList.contains('soleil')}">${I('soleil')}</button>`;
+const bRetour = `<button class="carre" data-va="retour" aria-label="Retour">${I('retour')}</button>`;
+const tete = (t, sous = '', o = {}) => `<header>${o.sansRetour ? '' : bRetour}${o.num ? `<span class="num t">${o.num}</span>` : ''}<div class="grand"><h1>${t}</h1>${sous ? `<div class="sous">${sous}</div>` : ''}</div>${bSoleil()}</header>`;
+const teteCiterne = c => `<header>${bRetour}<span class="num t">${c.numero}</span><div class="puce pousse ${String(c.carroyage).length > 9 ? 'long' : ''}"><small>DFCI</small>${esc(c.carroyage)}</div><div class="puce v"><small>ATLAS</small>${esc(c.atlas) || '…'}</div>${bSoleil()}</header>`;
+const barre = r => `<nav aria-label="Écrans">${[['liste', 'loupe', 'Liste'], ['carte', 'carte', 'Carte'], ['nouvelle', 'plus', 'Nouvelle'], ['recap', 'fichier', 'Récap'], ['reglages', 'roue', 'Réglages']].map(([v, i, t]) => `<button data-va="${v}" class="${v === 'nouvelle' ? 'plus' : v === r ? 'on' : ''}" ${v === r ? 'aria-current="page"' : ''}>${v === 'nouvelle' ? `<span>${I(i)}</span>` : I(i)}${t}</button>`).join('')}</nav>`;
+const bas = (id, t, va = '') => `<div class="bas"><button class="btn" ${id ? `id="${id}"` : ''} ${va ? `data-va="${va}"` : ''}>${t}</button></div>`;
+const alerteJaune = t => `<div class="rappel">${I('alerte')}<span>${t}</span></div>`;
+const ouiNon = '<div class="ligne choix" id="dispo"><button class="btn oui">' + I('coche') + 'OUI</button><button class="btn non">' + I('croix') + 'NON</button></div>';
+const champDate = (v, nom) => `<div class="datebox"><span id="datet">${fr(v)}</span>${I('calendrier')}<input type="date" id="date" value="${v}" aria-label="${nom}"></div>`;
+const trio = (n, e, d) => `<div class="trio"><span><small>N</small><b id="tn">${esc(n)}</b></span><span><small>E</small><b id="te">${esc(e)}</b></span><span><small>DFCI</small><b id="td">${esc(d)}</b></span></div>`;
 const lieu = c => esc([c.lieuDit || c.nom, c.commune].filter(Boolean).join(', '));
+function soleil(oui){ document.body.classList.toggle('soleil', oui); $$('[data-soleil]').forEach(b => b.setAttribute('aria-pressed', oui)); document.querySelector('meta[name=theme-color]').content = oui ? '#ffffff' : '#CFE9F6'; }
+soleil(mem.get('soleil') === '1');
 function aller(r, remplace){ if (remplace) location.replace('#/' + r); else location.hash = '#/' + r; }
 document.addEventListener('click', e => {
+  if (e.target.closest('[data-soleil]')){ const o = !document.body.classList.contains('soleil'); mem.set('soleil', o ? '1' : '0'); return soleil(o); }
   const b = e.target.closest('[data-va]'); if (!b) return;
   if (b.dataset.va === 'retour') aller(PARENT[route()[0]]?.(route()[1]) || 'liste', true); else aller(b.dataset.va);
 });
 const PARENT = {cadrage: n => 'controle/' + n, citerne: n => 'controle/' + n, complement: () => 'recap', corbeille: () => 'reglages', aller: () => 'liste'};
 const route = () => { const [r, n] = location.hash.replace(/^#\/?/, '').split('/'); return [r || 'liste', n ? +n : null]; };
 
-async function afficher(){
+let tour = Promise.resolve(); const afficher = () => tour = tour.then(dessinerEcran);   // un écran à la fois : le plus lent ne recouvre jamais le suivant
+async function dessinerEcran(){
   const [r, n] = route(); quitter?.(); quitter = null; urls.forEach(u => URL.revokeObjectURL(u)); urls.clear();
   if (n && !citernes.has(n)) return aller('liste', true);
-  mem.set('route', location.hash);
+  mem.set('route', location.hash); eau(avancee()); $('#eau').hidden = r === 'carte';
   const precis = ['aller', 'controle', 'nouvelle', 'carte'].includes(r); if (citernes.size || r === 'nouvelle') gps(precis); eveil(precis);
   try { await (VUES[r] || VUES.liste)(n); } catch (e){ echec('Écran indisponible', e); }
 }
@@ -145,14 +167,13 @@ const VUES = {
   async liste(){
     if (!citernes.size) return VUES.depart();
     const nf = tries().filter(c => faite(c.numero)).length, nc = tries().filter(c => aCompleter(c.numero)).length; let onglet = mem.get('onglet') || 'faire';
-    vue(`<header><div class="grand"><h1>Tournée ${annee}</h1><div class="sous">${nf} contrôlée${nf > 1 ? 's' : ''} sur ${citernes.size}</div></div><button class="lien" data-va="recap">Récapitulatif</button><button class="retour" data-va="reglages" aria-label="Réglages">⚙</button></header>
-      <main><div class="barre"><i style="width:${nf / citernes.size * 100}%"></i></div><div id="avis"></div>
-      <div class="onglets"><button data-o="faire">À faire ${citernes.size - nf}</button><button data-o="faites">Faites ${nf}</button><button data-o="completer">À compléter ${nc}</button></div>
-      <div id="premiere"></div><div id="l"></div></main>
-      <footer><button class="btn clair" data-va="carte">Carte</button><button class="btn clair" data-va="nouvelle">+ Nouvelle citerne</button></footer>`);
-    const vieux = modifies().length, retard = vieux && modifies().some(x => jour(new Date(x.modif)) < jour());
-    $('#avis').innerHTML = (attente ? '<div class="note"><b>Mise à jour prête.</b><button class="lien" id="maj">Installer maintenant</button></div>' : '')
-      + (vieux ? `<div class="note ${retard ? 'r' : ''}"><b>${vieux} saisie${vieux > 1 ? 's' : ''} non sauvegardée${vieux > 1 ? 's' : ''}</b> hors du téléphone.<button class="lien" id="sv">Sauvegarder</button></div>` : '');
+    vue(`<header><div class="carte tournee"><div class="titre"><h1>Tournée ${annee}</h1><span>${nf} sur ${citernes.size}</span></div><div class="barre"><i style="width:${nf / citernes.size * 100}%"></i></div></div>${bSoleil()}</header>
+      <main><div id="avis"></div>
+      <div class="carte onglets"><button data-o="faire">À faire ${citernes.size - nf}</button><button data-o="faites">Faites ${nf}</button><button data-o="completer">À compléter ${nc}</button></div>
+      <div id="premiere"></div><div id="l"></div></main>${barre('liste')}`);
+    const vieux = modifies().length;
+    $('#avis').innerHTML = (attente ? '<div class="rappel haut"><span>Mise à jour prête</span><button class="btn" id="maj">Installer</button></div>' : '')
+      + (vieux ? `<div class="rappel haut"><span>${vieux} saisie${vieux > 1 ? 's' : ''} à sauvegarder</span><button class="btn" id="sv">Sauvegarder</button></div>` : '');
     if ($('#maj')) $('#maj').onclick = () => attente.postMessage('activer'); if ($('#sv')) $('#sv').onclick = sauvegarder;
     let premierNum = null, dernier = 0, situe = false, tard = null;
     let suite = Promise.resolve(); const dessiner = force => suite = suite.then(() => faire(force)).catch(e => echec('Liste', e));   // un dessin à la fois
@@ -164,19 +185,18 @@ const VUES = {
       let l = tries().filter(c => onglet === 'faire' ? !faite(c.numero) : onglet === 'faites' ? faite(c.numero) : aCompleter(c.numero));
       if (pos) l = l.map(c => ({c, m: metres(pos, c), a: azimut(pos, c)})).sort((x, y) => x.m - y.m); else l = l.map(c => ({c}));
       $$('.onglets button').forEach(b => b.classList.toggle('on', b.dataset.o === onglet));
-      const d = x => x.m == null ? '' : `<span class="dist">${dist(x.m)}<small>${rose(x.a)}</small></span>${fleche(x.a)}`;
-      const p = onglet === 'faire' && l[0], cible = n => onglet === 'completer' ? 'complement/' + n : 'controle/' + n;
-      if (!p) $('#premiere').innerHTML = '';
+      const p = onglet === 'faire' && l[0], cible = n => (onglet === 'faire' ? 'aller/' : onglet === 'completer' ? 'complement/' : 'controle/') + n;
+      if (!p){ $('#premiere').innerHTML = ''; premierNum = null; }
       else if (premierNum !== p.c.numero || force){
-        premierNum = p.c.numero; const c = p.c, ph = await photoPour(c.numero), enCours = ctl(c.numero);
-        $('#premiere').innerHTML = `<div class="carte">${ph ? `<div class="photo" style="aspect-ratio:3"><img alt="Citerne ${c.numero}, photo ${ph.a}" src="${url(ph.b)}"></div>` : ''}<div class="ligne" style="align-items:center"><span class="num xl">${c.numero}</span><span class="grand" id="pd" style="flex:1"></span><span id="pf"></span></div>
-          <div>${lieu(c)}<div class="pt">Accès ${esc(c.acces)} · ${esc(c.type)} ${esc(c.capacite)} m³${enCours ? ' · <b class="ko">contrôle commencé</b>' : ''}</div></div>
+        premierNum = p.c.numero; const c = p.c, enCours = ctl(c.numero);
+        $('#premiere').innerHTML = `<div class="carte prem"><div class="ligne c"><span class="num xl">${c.numero}</span><span class="d" id="pd"></span><span id="pf"></span></div>
+          <div><div class="lieu">${lieu(c)}</div><div class="pt">Accès ${esc(c.acces)} · ${esc(c.type)} ${esc(c.capacite)} m³${enCours ? ' · <b class="ko">contrôle commencé</b>' : ''}</div></div>
           <div class="ligne"><button class="btn clair" data-va="aller/${c.numero}">Y aller</button><button class="btn" data-va="controle/${c.numero}">${enCours ? 'Reprendre' : 'Contrôler'}</button></div></div>`;
       }
-      if (p && $('#pd')){ $('#pd').innerHTML = p.m == null ? '<span class="pt">Position en attente</span>' : `<b style="font-size:26px;line-height:1">${dist(p.m)}</b><div class="pt">direction ${rose(p.a)}</div>`; $('#pf').innerHTML = p.m == null ? '' : fleche(p.a); }
+      if (p){ $('#pd').innerHTML = p.m == null ? '<span class="pt">Position en attente</span>' : `<b>${dist(p.m)}</b><span class="pt">direction ${rose(p.a)}</span>`; $('#pf').innerHTML = p.m == null ? '' : fleche(p.a); }
       const reste = p ? l.slice(1) : l;
-      $('#l').innerHTML = reste.length ? `<div class="liste">${reste.map(x => `<button class="item" data-va="${cible(x.c.numero)}"><span class="num">${x.c.numero}</span><span class="txt"><b>${lieu(x.c)}</b><small>${ctl(x.c.numero) && !faite(x.c.numero) ? 'Contrôle commencé' : 'Accès ' + esc(x.c.acces)}</small></span>${d(x)}</button>`).join('')}</div>`
-        : p ? '' : `<p class="centre pt">${onglet === 'faire' ? 'Toutes les citernes sont contrôlées. Le rapport est dans le récapitulatif.' : 'Aucune citerne ici.'}</p>`;
+      $('#l').innerHTML = reste.length ? reste.map(x => `<button class="carte item" data-va="${cible(x.c.numero)}"><span class="num">${x.c.numero}</span><span class="txt"><b>${lieu(x.c)}</b><small>${ctl(x.c.numero) && !faite(x.c.numero) ? '<span class="ko">Contrôle commencé</span>' : esc(x.c.acces)}</small></span>${x.m == null ? '' : `<span class="dist">${dist(x.m)}<small>${rose(x.a)}</small></span>${fleche(x.a)}`}</button>`).join('')
+        : p ? '' : `<div class="carte centre">${onglet === 'faire' ? 'Toutes les citernes sont contrôlées. Le rapport est dans le récapitulatif.' : 'Aucune citerne ici.'}</div>`;
     };
     $$('.onglets button').forEach(b => b.onclick = () => { onglet = b.dataset.o; mem.set('onglet', onglet); dessiner(true); });
     surPosition(() => dessiner()); const q0 = quitter; quitter = () => { q0(); clearTimeout(tard); }; await dessiner(true);
@@ -184,22 +204,23 @@ const VUES = {
 
   /* Première ouverture */
   async depart(){
-    vue(`<header><div class="grand"><h1>Reco citernes</h1><div class="sous">Préparation, une seule fois, avec du réseau</div></div></header><main>
+    vue(tete('Reco citernes', 'Préparation, une seule fois, avec du réseau', {sansRetour: true}) + `<main>
       <div class="carte"><h2>1. Tableau Excel des citernes</h2><p class="pt">Il reste sur ce téléphone.</p><button class="btn" id="x">Importer l'Excel</button></div>
       <div class="carte"><h2>2. Rapport de référence (.pptx)</h2><p class="pt">${modeleOk ? '<span class="ok">✓ Importé</span>' : 'Il fixe le format des fiches.'}</p><button class="btn ${modeleOk ? 'clair' : ''}" id="m">${modeleOk ? 'Remplacer' : 'Importer le rapport'}</button></div>
       <div class="carte"><h2>Déjà une sauvegarde ?</h2><button class="btn clair" id="r">Restaurer une sauvegarde</button></div>
-      <div class="carte"><h2>Sans tableau</h2><button class="btn clair" data-va="nouvelle">+ Créer une citerne sur place</button></div></main>`);
+      <div class="carte"><h2>Sans tableau</h2><button class="btn clair" data-va="nouvelle">Créer une citerne sur place</button></div></main>`);
     $('#x').onclick = importerExcel; $('#m').onclick = importerModele; $('#r').onclick = restaurer;
   },
 
-  /* Carte dynamique */
+  /* 8. Carte dynamique */
   async carte(){
     const l = tries(), c = pos || l[0] || {lat: 43.55, lon: 5.24};
-    vue(tete('Carte', 'Pistes DFCI et citernes') + '<div class="plan" id="plan"></div><footer><button class="btn clair" id="moi">Ma position</button><button class="btn clair" id="tout">Tout le secteur</button></footer>');
-    const m = plan($('#plan'), c.lat, c.lon, 14), cadrer = () => l.length && m.fitBounds(l.map(x => [x.lat, x.lon]), {padding: [40, 40]});
-    for (const x of l){ const n = x.numero, k = ctl(n), cl = aCompleter(n) ? 'c' : k?.fait ? (k.dispo ? 'f' : 'n') : '';
-      L.marker([x.lat, x.lon], {title: 'Citerne ' + n, icon: L.divIcon({className: '', iconSize: [44, 28], html: `<div class="pin ${cl}">${n}</div>`})}).on('click', () => aller('controle/' + n)).addTo(m); }
-    let pt, cercle; const moi = () => { if (!pos) return; const p = [pos.lat, pos.lon]; if (!pt){ cercle = L.circle(p, {radius: pos.acc, color: '#7c3aed', weight: 1, fillOpacity: .12, interactive: false}).addTo(m); pt = L.circleMarker(p, {radius: 9, color: '#fff', weight: 3, fillColor: '#7c3aed', fillOpacity: 1, interactive: false}).addTo(m); } else { pt.setLatLng(p); cercle.setLatLng(p).setRadius(pos.acc); } };
+    vue(tete('Carte', 'Pistes DFCI et citernes', {sansRetour: true}) + `<div class="zone"><div class="plan" id="plan"></div><div class="flotte"><button class="btn" id="moi">${I('cible')}Ma position</button><button class="btn clair" id="tout">${I('cadre')}Tout le secteur</button></div></div>${barre('carte')}`);
+    const m = plan($('#plan'), c.lat, c.lon, 14), cadrer = () => l.length && m.fitBounds(l.map(x => [x.lat, x.lon]), {paddingTopLeft: [40, 40], paddingBottomRight: [40, 110]});
+    for (const x of l){ const n = x.numero, k = ctl(n), [cl, dit] = aCompleter(n) ? ['c', 'à compléter'] : k?.fait ? (k.dispo ? ['f', 'disponible'] : ['n', 'non disponible']) : ['', 'à faire'];
+      L.marker([x.lat, x.lon], {title: `Citerne ${n}, ${dit}`, icon: L.divIcon({className: '', iconSize: [64, 39], iconAnchor: [32, 19], html: `<div class="pin ${cl}">${n}</div>`})}).on('click', () => aller('controle/' + n)).addTo(m); }
+    m.createPane('moi').style.cssText = 'z-index:640;pointer-events:none'; const rendu = L.svg({pane: 'moi'});   // votre position reste visible par-dessus les plaques
+    let pt, cercle; const moi = () => { if (!pos) return; const p = [pos.lat, pos.lon]; if (!pt){ cercle = L.circle(p, {radius: pos.acc, color: '#1D6FE0', weight: 1, fillOpacity: .12, interactive: false}).addTo(m); pt = L.circleMarker(p, {radius: 9, color: '#fff', weight: 3, fillColor: '#1D6FE0', fillOpacity: 1, interactive: false, pane: 'moi', renderer: rendu}).addTo(m); } else { pt.setLatLng(p); cercle.setLatLng(p).setRadius(pos.acc); } };
     surPosition(moi); const q = quitter; quitter = () => { q(); m.remove(); };
     $('#moi').onclick = () => pos ? m.setView([pos.lat, pos.lon], Math.max(15, m.getZoom())) : toast('Position GPS en attente'); $('#tout').onclick = cadrer; moi(); cadrer();
   },
@@ -207,13 +228,13 @@ const VUES = {
   /* 2. Guidage */
   async aller(n){
     const c = citernes.get(n), q = `${c.lat.toFixed(6)},${c.lon.toFixed(6)}`, geo = `${q}?q=${q}(${n})`, vers = p => `intent:${geo}#Intent;scheme=geo;package=${p};end`;
-    const traits = Array.from({length: 24}, (_, i) => `<path d="M100 ${i % 6 ? 8 : 4}V${i % 6 ? 14 : 18}" stroke="${i % 6 ? '#93a0a8' : '#14202b'}" stroke-width="${i % 6 ? 1.2 : 3}" transform="rotate(${i * 15} 100 100)"/>`).join('');
-    vue(tete('Aller à la ' + n, lieu(c)) + `<main><svg class="boussole" viewBox="0 0 200 200" aria-hidden="true"><g id="cadran"><circle cx="100" cy="100" r="98" fill="#fff" stroke="#cfd6da" stroke-width="2"/>${traits}<g font-size="15" font-weight="700" text-anchor="middle"><text x="100" y="34" fill="#c8102e">N</text><text x="172" y="105">E</text><text x="100" y="177">S</text><text x="28" y="105">O</text></g><path id="aig" d="M100 42l28 82-28-20-28 20z" fill="#1e3a5f" visibility="hidden"/></g></svg>
-      <div class="enorme" id="d">…</div><div class="centre pt" id="s">Position GPS en attente</div>
-      <div class="carte"><dl><dt>Voie d'accès</dt><dd>${esc(c.acces) || '…'}</dd><dt>Carroyage DFCI</dt><dd>${esc(c.carroyage)}</dd><dt>Atlas</dt><dd>${esc(c.atlas) || '…'}</dd></dl></div>
-      <h2>Suivre les pistes</h2><div class="ligne"><a class="btn clair" href="${vers('app.organicmaps')}">Organic Maps</a><a class="btn clair" href="${vers('net.osmand')}">OsmAnd</a></div><div class="ligne"><a class="btn clair" href="geo:${geo}">Autre appli</a><button class="btn clair" data-va="carte">Carte DFCI</button></div></main>
-      <footer><button class="btn" data-va="controle/${n}">Je suis arrivé : contrôler</button></footer>`);
-    const maj = () => { if (!pos) return; const m = metres(pos, c), a = azimut(pos, c); $('#d').textContent = dist(m); $('#s').textContent = `à vol d'oiseau, direction ${rose(a)} · GPS à ${pos.acc} m près${cap == null ? ' · nord en haut' : ''}`; $('#aig').setAttribute('visibility', 'visible'); $('#aig').setAttribute('transform', `rotate(${a} 100 100)`); };
+    const traits = Array.from({length: 24}, (_, i) => `<path d="M100 ${i % 6 ? 9 : 5}V${i % 6 ? 15 : 18}" stroke="${i % 6 ? '#5A6B86' : '#0B1730'}" stroke-width="${i % 6 ? 1.2 : 3.6}" transform="rotate(${i * 15} 100 100)"/>`).join('');
+    vue(tete('Y aller', lieu(c), {num: n}) + `<main><svg class="boussole" viewBox="0 0 200 200" aria-hidden="true"><g id="cadran"><circle cx="100" cy="100" r="98.500" fill="#fff" stroke="#5B8EA3" stroke-width="1.600"/>${traits}<g font-size="15.500" font-weight="750" text-anchor="middle" fill="#0B1730"><text x="100" y="36" fill="#C8102E" font-size="17">N</text><text x="170" y="105.500">E</text><text x="100" y="177">S</text><text x="30" y="105.500">O</text></g><path id="aig" d="M100 46l29 82-29-17-29 17z" fill="#B34A00" visibility="hidden"/></g></svg>
+      <div class="carte dista"><div><strong id="d">…</strong><span id="v"></span></div><div class="pt" id="s">Position GPS en attente</div></div>
+      <div class="carte"><div class="acces"><span>Voie d'accès</span><strong class="${String(c.acces).length > 9 ? 'long' : ''}">${esc(c.acces) || '…'}</strong></div><hr><div class="titre"><span>DFCI <b>${esc(c.carroyage)}</b></span><span>Atlas <b>${esc(c.atlas) || '…'}</b></span></div></div>
+      <div class="carte"><h2>Suivre les pistes</h2><button class="btn clair" data-va="carte">${I('carte')}Carte DFCI de l'appli</button><div class="ligne"><a class="btn clair" href="${vers('app.organicmaps')}">Organic Maps</a><a class="btn clair" href="${vers('net.osmand')}">OsmAnd</a></div></div></main>${bas('', 'Je suis arrivé : contrôler', 'controle/' + n)}`);
+    const DIR = ['le nord', 'le nord-est', "l'est", 'le sud-est', 'le sud', 'le sud-ouest', "l'ouest", 'le nord-ouest'];
+    const maj = () => { if (!pos) return; const m = metres(pos, c), a = azimut(pos, c); $('#d').textContent = dist(m); $('#v').textContent = 'vers ' + DIR[Math.round(a / 45) % 8]; $('#s').textContent = `À vol d'oiseau · GPS à ${pos.acc} m près`; $('#aig').setAttribute('visibility', 'visible'); $('#aig').setAttribute('transform', `rotate(${a} 100 100)`); };
     const b = e => { if (e.alpha == null || !e.absolute) return; const x = (360 - e.alpha + (screen.orientation?.angle || 0)) % 360; if (cap != null && Math.abs(x - cap) < 2) return; cap = x; $('#cadran')?.setAttribute('transform', `rotate(${-cap} 100 100)`); };
     addEventListener('deviceorientationabsolute', b); surPosition(maj); const q0 = quitter; quitter = () => { q0(); removeEventListener('deviceorientationabsolute', b); cap = null; }; maj();
   },
@@ -221,30 +242,25 @@ const VUES = {
   /* 3 et 4. Contrôle */
   async controle(n){
     const c = citernes.get(n), k = () => ctl(n) || {niveau: null, dispo: null, observations: '', date: jour()}, p = precedent(c), ph = await Base.lire('photos', cle(n)), ancienne = !ph && await Base.lire('photos', cle(n, annee - 1));
-    const COUL = ['#e30613', '#ee1c1c', '#f4401a', '#fb8c00', '#fbb800', '#fdc500', '#d6c62a', '#a5cf4c', '#92d050', '#9cca80'];
+    const COUL = ['#E30613', '#EE1C1C', '#F4421C', '#FB8B00', '#FBB400', '#FCC600', '#D6C62B', '#A3CD49', '#7FBF5A', '#5FAE4E'], rq = p?.observations?.trim() || 'RAS', calme = p?.dispo && rq === 'RAS';
     vue(teteCiterne(c) + `<main>
-      ${p ? `<div class="note"><b>${annee - 1} : ${p.dispo ? 'disponible' : '<span class="ko">NON disponible</span>'}</b><p>${esc(p.observations || 'Aucune remarque').replace(/\n/g, '<br>')}</p></div>` : ''}
-      <div class="titre"><h2>Photo ${annee}</h2><span class="pt" id="etat" role="status">${ctl(n) ? 'Enregistré à ' + heure(ctl(n).modif) : ''}</span></div>
-      <div class="photo ${ph ? '' : 'vide'}" id="photo">${ph ? `<img alt="Photo de la citerne ${n}" src="${url(ph)}">` : ''}<div class="ligne"><button class="btn clair" id="gal">Galerie</button><button class="btn ${ph ? 'clair' : ''}" id="prise">${ph ? 'Reprendre' : 'Prendre la photo'}</button></div></div>
-      ${ancienne ? `<details><summary class="lien">Voir la photo ${annee - 1}</summary><div class="photo"><img alt="Photo ${annee - 1}" src="${url(ancienne)}"></div></details>` : ''}
-      <h2>Niveau de remplissage estimé</h2>
-      <div id="zniv"><div class="jauge" id="jauge"><div class="tri" id="tri"></div><div class="crans">${COUL.map(x => `<i style="background:${x}"></i>`).join('')}</div><span class="rep" style="left:33.3%">1/3</span><span class="rep" style="left:66.6%">2/3</span><span class="rep" style="left:100%">3/3</span></div>
-      <div class="ligne"><button class="btn clair pas" id="moins" aria-label="Moins">−</button><span class="niv" id="niv" aria-live="polite"></span><button class="btn clair pas" id="plus" aria-label="Plus">+</button></div></div>
-      <h2>Citerne disponible ?</h2><div class="ligne choix" id="dispo"><button class="btn oui">OUI</button><button class="btn non">NON</button></div>
-      <label class="case"><input type="checkbox" id="acomp"> À compléter en eau</label>
-      <div class="titre"><h2>Observations</h2><span class="pt" id="place"></span></div>
-      <textarea id="obs" autocapitalize="sentences" placeholder="Touchez ici, puis le micro du clavier pour dicter">${esc(k().observations)}</textarea><button class="btn clair" id="ras">RAS</button>
-      <div class="titre"><h2>Position</h2><span id="prec" class="pt">GPS en attente</span></div>
-      <div class="carte"><dl><dt>N</dt><dd>${esc(c.n)}</dd><dt>E</dt><dd>${esc(c.e)}</dd></dl><div id="ecart" class="pt"></div><button class="btn clair" id="gpsici">Remplacer par ma position</button></div>
-      <div class="titre"><h2>Infos de la citerne</h2><button class="lien" data-va="citerne/${n}">Modifier</button></div>
-      <div class="carte"><dl><dt>Capacité, type</dt><dd>${esc(c.capacite)} m³, ${esc(c.type)}</dd><dt>Massif</dt><dd>${esc(c.massif)}</dd><dt>Commune</dt><dd>${esc(c.commune)}</dd><dt>Lieu-dit</dt><dd>${esc(c.lieuDit) || '…'}</dd><dt>Voie d'accès</dt><dd>${esc(c.acces)}</dd></dl>
-      <label>Date du contrôle<input type="date" id="date" value="${k().date}"></label></div>
-      <div class="ligne"><button class="btn clair" data-va="cadrage/${n}">Carte de la fiche</button><button class="btn clair" data-va="aller/${n}">Y aller</button></div>
-      ${ctl(n) ? '<button class="btn danger" id="vider">Recommencer ce contrôle</button>' : ''}</main>
-      <footer><button class="btn" id="fin">${faite(n) ? 'Contrôle terminé ✓' : 'Terminer le contrôle'}</button></footer>`);
-    const niveau = v => { $('#tri').hidden = v == null; $('#tri').style.left = (v ?? 0) * 10 + '%'; $('#niv').textContent = v == null ? 'à indiquer' : v + ' / 10'; $$('.crans i').forEach((x, i) => x.style.opacity = v == null || i < v ? 1 : .28); };
+      ${p ? `<div class="carte an ${calme ? '' : 'jaune'} ${rq.length < 16 ? 'court' : ''}"><b>${annee - 1}</b><span class="etiq ${p.dispo ? '' : 'n'}">${p.dispo ? 'Disponible' : 'Non disponible'}</span><span>${esc(rq).replace(/\n/g, '<br>')}</span></div>` : ''}
+      <div class="carte cphoto"><div class="photo" id="photo">${ph ? `<img alt="Photo de la citerne ${n}" src="${url(ph)}">` : ''}<div class="haut"><span><b>Photo ${annee}</b></span><span id="etat" role="status">${ctl(n) ? 'Enregistré à ' + heure(ctl(n).modif) : ''}</span></div>
+      <div class="bas2"><button class="btn" id="gal">${I('galerie')}Galerie</button><button class="btn ${ph ? '' : 'fort'}" id="prise">${I('photo')}${ph ? 'Reprendre' : 'Photo'}</button></div></div>
+      ${ancienne ? `<details><summary class="lien">Voir la photo ${annee - 1}</summary><div class="photo"><img alt="Photo ${annee - 1}" src="${url(ancienne)}"></div></details>` : ''}</div>
+      <div class="carte" id="zniv"><h2>Niveau de remplissage estimé</h2><div class="jauge" id="jauge"><svg viewBox="0 0 350 84" aria-hidden="true"><path id="tri" d="M-15 0h30L0 18z" fill="#E30613"/>${COUL.map((x, i) => `<path class="cran" data-c="${x}" d="M${i * 34.6 + 1} 22h25l8.500 20.500-8.500 20.500h-25${i ? 'l8.500-20.500z' : 'z'}" stroke-width="1.500"/>`).join('')}<text x="116" y="80" text-anchor="middle">1/3</text><text x="232" y="80" text-anchor="middle">2/3</text><text x="348" y="80" text-anchor="end">3/3</text></svg></div>
+      <div class="ligne"><button class="btn pas" id="moins" aria-label="Moins">${I('moins')}</button><span class="niv" id="niv" aria-live="polite"></span><button class="btn pas" id="plus" aria-label="Plus">${I('plus')}</button></div></div>
+      <div class="carte"><h2>Citerne disponible ?</h2>${ouiNon}</div>
+      <div class="carte"><label class="case"><input type="checkbox" id="acomp"> À compléter en eau</label></div>
+      <div class="carte"><div class="titre"><h2>Observations</h2><span class="pt" id="place"></span></div><textarea id="obs" autocapitalize="sentences" placeholder="Micro du clavier pour dicter">${esc(k().observations)}</textarea><button class="btn clair" id="ras">RAS (rien à signaler)</button></div>
+      <div class="carte"><div class="titre"><h2>Position</h2><span id="prec" class="pt">GPS en attente</span></div>${trio(c.n, c.e, c.carroyage)}<div id="ecart" hidden></div><button class="btn clair" id="gpsici">${I('epingle')}Relever à nouveau</button></div>
+      <div class="carte"><div class="titre" style="align-items:center"><h2>Infos de la citerne</h2><button class="btn clair petit" data-va="citerne/${n}">Modifier</button></div>
+      <dl><div><dt>Capacité, type</dt><dd>${esc(c.capacite)} m³, ${esc(c.type)}</dd></div><div><dt>Massif</dt><dd>${esc(c.massif)}</dd></div><div><dt>Commune</dt><dd>${esc(c.commune)}</dd></div><div><dt>Lieu dit</dt><dd>${esc(c.lieuDit || c.nom) || '…'}</dd></div><div><dt>Voie d'accès</dt><dd>${esc(c.acces)}</dd></div></dl></div>
+      <div class="carte"><h2>Date du contrôle</h2>${champDate(k().date, 'Date du contrôle')}<div class="ligne"><button class="btn clair" data-va="cadrage/${n}">Carte de la fiche</button><button class="btn clair" data-va="aller/${n}">Y aller</button></div>${ctl(n) ? '<button class="btn danger" id="vider">Recommencer ce contrôle</button>' : ''}</div></main>
+      ${bas('fin', faite(n) ? 'Contrôle terminé ✓' : 'Terminer le contrôle')}`);
+    const niveau = v => { $('#tri').style.display = v == null ? 'none' : ''; $('#tri').setAttribute('transform', `translate(${v ? (v - .5) * 34.6 + 5 : 15} 0)`); $('#niv').textContent = v == null ? 'à indiquer' : v + ' / 10'; $('#niv').classList.toggle('att', v == null); $$('.cran').forEach((x, i) => { const o = v == null || i < v; x.setAttribute('fill', o ? x.dataset.c : '#fff'); x.setAttribute('stroke', o ? 'none' : '#7D8CA1'); }); eau((v || 0) / 10); };
     const dispo = v => { $('#dispo .oui').classList.toggle('on', v === true); $('#dispo .non').classList.toggle('on', v === false); $('#dispo .oui').setAttribute('aria-pressed', v === true); $('#dispo .non').setAttribute('aria-pressed', v === false); };
-    const place = () => { const l = lignes($('#obs').value), e = $('#place'); e.textContent = `${l} ligne${l > 1 ? 's' : ''} sur 5`; e.className = l > 5 ? 'ko' : 'pt'; if (l > 5) e.textContent += ' : trop long pour la fiche'; };
+    const place = () => { const l = lignes($('#obs').value), e = $('#place'); e.textContent = `${l} ligne${l > 1 ? 's' : ''} sur 5`; e.className = l > 5 ? 'ko' : 'pt'; if (l > 5) e.textContent += ' : trop long'; };
     const regler = v => { v = Math.max(0, Math.min(10, v)); if (v === k().niveau) return; niveau(v); navigator.vibrate?.(15); noter(n, {niveau: v}); $('#zniv').classList.remove('manque'); };
     niveau(k().niveau); dispo(k().dispo); place(); $('#acomp').checked = !!k().aCompleter;
     const j = $('#jauge'), au = e => { const r = j.getBoundingClientRect(), f = (e.clientX - r.left) / r.width; regler(f < .03 ? 0 : Math.ceil(f * 10)); };
@@ -255,11 +271,11 @@ const VUES = {
     let t, sale = false; const ecrireObs = () => { clearTimeout(t); if (!sale) return; sale = false; const v = $('#obs')?.value.trim(); if (v != null && v !== k().observations) noter(n, {observations: v}); };
     $('#obs').oninput = () => { sale = true; place(); clearTimeout(t); t = setTimeout(ecrireObs, 350); $('#obs').classList.remove('manque'); }; $('#obs').onblur = ecrireObs;
     $('#ras').onclick = () => { const v = $('#obs').value.trim(); if (v && v !== 'RAS' && !confirm('Remplacer les observations par « RAS » ?')) return; $('#obs').value = 'RAS'; sale = true; place(); ecrireObs(); $('#obs').classList.remove('manque'); };
-    $('#date').onchange = e => e.target.value && noter(n, {date: e.target.value});
+    $('#date').onchange = e => { if (!e.target.value) return; $('#datet').textContent = fr(e.target.value); noter(n, {date: e.target.value}); };
     const recevoir = async f => { if (!f) return; const y = $('main').scrollTop; try { await garderPhoto(n, f); toast('Photo enregistrée'); await afficher(); $('main').scrollTop = y; } catch (e){ echec('Photo non enregistrée', e); } };
     $('#prise').onclick = async () => recevoir(await prendrePhoto()); $('#gal').onclick = async () => recevoir(await choisirFichier('#fphoto'));
-    const position = () => { if (!pos) return; const m = metres(pos, c); $('#prec').textContent = `Précision ${pos.acc} m`; $('#prec').className = pos.acc <= 15 ? 'ok' : 'pt';
-      const loin = m > Math.max(100, pos.acc * 2); $('#ecart').innerHTML = loin ? `<span class="ko">⚠️ Vous êtes à ${dist(m)} de cette position.</span>` : `<span class="ok">✓ Vous êtes à ${Math.round(m)} m de cette position.</span>`;
+    const position = () => { if (!pos) return; const m = metres(pos, c); $('#prec').textContent = `Précision ${pos.acc} m`; const loin = m > Math.max(100, pos.acc * 2);
+      $('#ecart').hidden = false; $('#ecart').innerHTML = loin ? alerteJaune(`Vous êtes à ${dist(m)} de cette position`) : `<span class="ok">✓ Vous êtes à ${Math.round(m)} m de cette position</span>`;
       const x = ctl(n); if (x && !x.fait && Date.now() - x.cree < 6e5 && (!x.gps || pos.acc < x.gps.acc - 3)) noter(n, {gps: {...pos}}); };
     surPosition(position); const q0 = quitter; quitter = () => { q0(); ecrireObs(); }; position();
     $('#gpsici').onclick = async () => {
@@ -280,10 +296,10 @@ const VUES = {
     };
   },
 
-  /* Cadrage de la carte de la fiche */
+  /* 9. Cadrage de la carte de la fiche */
   async cadrage(n){
     const c = citernes.get(n), g = c.cadrage || {lat: c.lat, lon: c.lon, zoom: 15};
-    vue(tete('Carte de la fiche', `Citerne ${n} · déplacez, zoomez`) + `<main><div class="cadre"><div id="plan"></div></div><p class="pt">Ce cadre est exactement celui de la fiche. La flèche rouge suit la citerne.</p><button class="btn clair" id="recentre">Recentrer sur la citerne</button></main><footer><button class="btn" id="ok">Garder ce cadrage</button></footer>`);
+    vue(tete('Carte de la fiche', 'Déplacez, zoomez', {num: n}) + `<main><div class="carte cphoto"><div class="cadre"><div class="plan" id="plan"></div></div></div><div class="carte"><p>Ce cadre est exactement celui de la fiche. La flèche rouge suit la citerne.</p><button class="btn clair" id="recentre">${I('cible')}Recentrer sur la citerne</button></div></main>${bas('ok', 'Garder ce cadrage')}`);
     const m = plan($('#plan'), g.lat, g.lon, g.zoom); quitter = () => m.remove();
     L.marker([c.lat, c.lon], {interactive: false, icon: L.divIcon({className: '', iconSize: [48, 22], iconAnchor: [44, 11], html: '<svg width="48" height="22"><path d="M2 7h18V1l12 10-12 10v-6H2z" fill="red"/><circle cx="42" cy="11" r="5" fill="#19a0e0" stroke="#fff" stroke-width="1.5"/></svg>'})}).addTo(m);
     $('#recentre').onclick = () => m.setView([c.lat, c.lon], 15);
@@ -298,12 +314,12 @@ const VUES = {
   async complement(n){
     const c = citernes.get(n), k = ctl(n); if (!k?.fait) return aller('controle/' + n, true);
     let v = k.complement?.volume ?? 5, d = k.complement ? k.dispo : null; const ph = await Base.lire('photos', cle(n));
-    vue(tete('Complément', 'Après passage pour remplir la citerne') + `<main><div class="carte"><div class="ligne" style="align-items:center">${ph ? `<img alt="" src="${url(ph)}" style="width:42%;border-radius:8px">` : ''}<div><span class="num">${n}</span><p><b>Contrôlée le ${fr(k.date)}</b></p><p class="pt">Niveau ${k.niveau}/10, ${esc(c.capacite)} m³</p></div></div></div>
-      <h2>Volume complété</h2><div class="ligne"><button class="btn clair pas" id="moins" aria-label="Moins">−</button><span class="niv" id="vol" aria-live="polite"></span><button class="btn clair pas" id="plus" aria-label="Plus">+</button></div>
-      <label>Date du complément<input type="date" id="date" value="${k.complement?.iso || jour()}"></label>
-      <h2>Citerne disponible maintenant ?</h2><div class="ligne choix" id="dispo"><button class="btn oui">OUI</button><button class="btn non">NON</button></div>
-      <div class="carte"><h2>Ajouté aux observations</h2><p id="mention"></p></div>${k.complement ? '<button class="btn danger" id="ote">Retirer ce complément</button>' : ''}</main><footer><button class="btn" id="ok">Enregistrer le complément</button></footer>`);
-    const maj = () => { $('#vol').textContent = v + ' m³'; $('#mention').textContent = 'Complément effectué le ' + fr($('#date').value); $('#dispo .oui').classList.toggle('on', d === true); $('#dispo .non').classList.toggle('on', d === false); };
+    vue(tete('Complément', 'Après passage pour remplir') + `<main><div class="carte" style="padding:7px"><div class="ligne c" style="gap:12px">${ph ? `<img alt="" src="${url(ph)}" style="width:37%;aspect-ratio:1.31;object-fit:cover;border-radius:12px;flex:none">` : ''}<div style="min-width:0"><span class="num" style="display:inline-block">${n}</span><p style="margin-top:8px;font-weight:600">Contrôlée le ${fr(k.date)}</p><p class="pt">Niveau ${k.niveau} / 10, ${esc(c.capacite)} m³</p></div></div></div>
+      <div class="carte"><h2>Volume complété</h2><div class="ligne c"><button class="btn pas" id="moins" aria-label="Moins">${I('moins')}</button><span class="niv" id="vol" style="font-size:38px" aria-live="polite"></span><button class="btn pas" id="plus" aria-label="Plus">${I('plus')}</button></div></div>
+      <div class="carte"><h2>Date du complément</h2>${champDate(k.complement?.iso || jour(), 'Date du complément')}</div>
+      <div class="carte"><h2>Citerne disponible maintenant ?</h2>${ouiNon}</div>
+      <div class="carte" style="gap:2px"><h2>Ajouté aux observations</h2><p id="mention"></p></div>${k.complement ? '<button class="btn danger" id="ote">Retirer ce complément</button>' : ''}</main>${bas('ok', 'Enregistrer le complément')}`);
+    const maj = () => { $('#vol').textContent = v + ' m³'; $('#datet').textContent = fr($('#date').value); $('#mention').textContent = 'Complément effectué le ' + fr($('#date').value); $('#dispo .oui').classList.toggle('on', d === true); $('#dispo .non').classList.toggle('on', d === false); eau(k.niveau / 10 + (+c.capacite ? v / c.capacite : 0)); };
     $('#moins').onclick = () => { v = Math.max(1, v - 1); maj(); }; $('#plus').onclick = () => { v = Math.min(+c.capacite || 200, v + 1); maj(); }; $('#date').onchange = maj; $('#dispo .oui').onclick = () => { d = true; maj(); }; $('#dispo .non').onclick = () => { d = false; maj(); }; maj();
     $('#ok').onclick = async () => { const iso = $('#date').value; if (!iso) return toast('Indiquez la date'); if (d == null){ $('#dispo').classList.add('manque'); return toast('Indiquez si la citerne est disponible'); }
       if (await noter(n, {complement: {volume: v, iso, date: fr(iso)}, dispoAvant: k.complement ? k.dispoAvant : k.dispo, dispo: d})){ toast('Complément enregistré'); aller('recap', true); } };
@@ -311,39 +327,45 @@ const VUES = {
   },
 
   /* 7. Récapitulatif et rapport */
-  async recap(){
-    const l = tries(), f = l.filter(c => faite(c.numero)), oui = f.filter(c => ctl(c.numero).dispo).length, reste = l.filter(c => !faite(c.numero)), longues = f.filter(c => lignes(ctl(c.numero).observations) > (ctl(c.numero).complement ? 5 : 6)), sansPrec = l.filter(c => !precedent(c));
-    const modifEnvoi = envoi && [...controles.values()].some(x => x.annee === annee && x.modif > envoi);
-    vue(tete('Récapitulatif', 'Campagne avant saison ' + annee) + `<main><div class="trois"><div class="carte"><strong>${f.length}</strong>contrôlée${f.length > 1 ? 's' : ''} sur ${l.length}</div><div class="carte"><strong>${oui}</strong>disponible${oui > 1 ? 's' : ''}</div><div class="carte"><strong class="${f.length - oui ? 'ko' : ''}">${f.length - oui}</strong>non disponible${f.length - oui > 1 ? 's' : ''}</div></div>
-      <div class="liste"><table><thead><tr><th>N°</th><th>Dispo</th><th>Remarques</th></tr></thead><tbody>${l.map(c => { const k = ctl(c.numero); return k?.fait ? `<tr data-n="${c.numero}"><td><b>${c.numero}</b></td><td class="${k.dispo ? '' : 'ko'}"><b>${k.dispo ? 'OUI' : 'NON'}</b></td><td>${esc(k.observations)}${k.complement ? `<br><span class="ok">Complété : ${k.complement.volume} m³ le ${k.complement.date}</span>` : k.aCompleter ? '<br><span class="ko">À compléter</span>' : ''}</td></tr>` : `<tr class="a" data-n="${c.numero}"><td><b>${c.numero}</b></td><td>…</td><td>${k ? 'Contrôle commencé' : 'À contrôler'}</td></tr>`; }).join('')}</tbody></table></div>
-      <div class="carte"><h2>Rapport PowerPoint</h2><p>CIT-DFCI-${annee}.pptx</p>
-      ${!modeleOk ? '<p class="ko">Importez d\'abord le rapport de référence dans les réglages.</p>' : ''}${reste.length ? `<p class="ko">Il reste à contrôler : ${reste.map(c => c.numero).join(', ')}.</p>` : ''}${longues.length ? `<p class="ko">Observations trop longues pour la fiche : ${longues.map(c => c.numero).join(', ')}.</p>` : ''}${sansPrec.length ? `<p class="pt">Sans remarque ${annee - 1}, donc absentes de la dernière page : ${sansPrec.map(c => c.numero).join(', ')}.</p>` : ''}
-      ${envoi ? `<p class="${modifEnvoi ? 'ko' : 'ok'}">${modifEnvoi ? 'Modifié depuis le dernier rapport' : 'Dernier rapport'} (${quand(envoi)})</p>` : ''}<div class="barre" id="pb" hidden><i></i></div>
-      <button class="btn" id="gen" ${!modeleOk || !f.length ? 'disabled' : ''}>${reste.length ? 'Rapport provisoire (' + f.length + ' fiche' + (f.length > 1 ? 's' : '') + ')' : 'Créer le rapport'}</button><div id="sortie"></div></div></main>
-      <footer><button class="btn clair" id="sv">Sauvegarder mes saisies</button></footer>`);
-    $$('tr[data-n]').forEach(r => r.onclick = () => { const n = +r.dataset.n; aller(faite(n) && (ctl(n).aCompleter || ctl(n).complement) ? 'complement/' + n : 'controle/' + n); });
-    $('#sv').onclick = sauvegarder; $('#gen').onclick = () => creerRapport(f, reste.length > 0); if (rapport) sortieRapport();
+  async recap(tout){
+    tout = tout === true;
+    const l = tries(), f = l.filter(c => faite(c.numero)), oui = f.filter(c => ctl(c.numero).dispo).length, non = f.length - oui, reste = l.filter(c => !faite(c.numero)), longues = f.filter(c => lignes(ctl(c.numero).observations) > (ctl(c.numero).complement ? 5 : 6)), sansPrec = l.filter(c => !precedent(c));
+    const modifEnvoi = envoi && [...controles.values()].some(x => x.annee === annee && x.modif > envoi), r = rapport;
+    const rang = c => { const k = ctl(c.numero); return k?.fait ? (!k.dispo ? -2 : k.aCompleter || k.complement ? -1 : k.observations !== 'RAS' ? 1 : 2) : 0; };
+    const montrees = tout || l.length <= 7 ? l : [...l].sort((a, b) => rang(a) - rang(b)).slice(0, 6).sort((a, b) => a.numero - b.numero);
+    vue(tete('Récapitulatif', 'Campagne avant saison ' + annee, {sansRetour: true}) + `<main><div class="trois"><div class="carte"><strong>${f.length}</strong>contrôlée${f.length > 1 ? 's' : ''} sur ${l.length}</div><div class="carte"><strong>${oui}</strong>disponible${oui > 1 ? 's' : ''}</div><div class="carte ${non ? 'ko' : ''}"><strong>${non}</strong>non disponible${non > 1 ? 's' : ''}</div></div>
+      <div class="carte ctable"><table><thead><tr><th>N°</th><th>Dispo</th><th>Remarques</th></tr></thead><tbody>${montrees.map(c => { const k = ctl(c.numero); return k?.fait ? `<tr data-n="${c.numero}"><td><b>${c.numero}</b></td><td class="${k.dispo ? '' : 'ko'}"><b>${k.dispo ? 'OUI' : 'NON'}</b></td><td>${esc(k.observations)}${k.complement ? `<br><span class="ok">Complété : ${k.complement.volume} m³ le ${k.complement.date}</span>` : k.aCompleter ? '<br><span class="ko">À compléter</span>' : ''}</td></tr>` : `<tr class="a" data-n="${c.numero}"><td><b>${c.numero}</b></td><td>…</td><td>${k ? 'Contrôle commencé' : 'À contrôler'}</td></tr>`; }).join('')}</tbody></table>
+      ${l.length > 7 ? `<button class="btn clair" id="voir">${tout ? 'Réduire' : `Voir les ${l.length} citernes`}</button>` : ''}</div>
+      <div class="carte"><div><div class="titre"><h2>Rapport PowerPoint</h2><span class="pt">${r ? (r.blob.size / 1048576).toFixed(1).replace('.', ',') + ' Mo' : ''}</span></div>${r ? `<p class="ok" id="pret">✓ ${esc(r.nom)} est prêt</p>` : `<p class="pt">CIT-DFCI-${annee}.pptx</p>`}</div>
+      ${!modeleOk ? '<p class="ko">Importez d\'abord le rapport de référence dans les réglages.</p>' : ''}${reste.length ? `<p class="ko">Il reste ${reste.length} citerne${reste.length > 1 ? 's' : ''} à contrôler.</p>` : ''}${longues.length ? `<p class="ko">Observations trop longues pour la fiche : ${longues.map(c => c.numero).join(', ')}.</p>` : ''}${!r && !reste.length && sansPrec.length ? `<p class="pt">Sans remarque ${annee - 1}, donc absentes de la dernière page : ${sansPrec.map(c => c.numero).join(', ')}.</p>` : ''}${r ? r.avis.map(a => `<p class="ko">${esc(a)}</p>`).join('') : ''}
+      ${!r && envoi ? `<p class="${modifEnvoi ? 'ko' : 'pt'}">${modifEnvoi ? 'Modifié depuis le dernier rapport' : 'Dernier rapport'} (${quand(envoi)})</p>` : ''}<div class="barre" id="pb" hidden><i></i></div>
+      ${r ? '' : `<button class="btn" id="gen" ${!modeleOk || !f.length ? 'disabled' : ''}>${reste.length ? 'Rapport provisoire (' + f.length + ' fiche' + (f.length > 1 ? 's' : '') + ')' : 'Créer le rapport'}</button>`}
+      <div class="ligne">${r ? `<button class="btn" id="env">${I('partage')}Envoyer</button>` : ''}<button class="btn clair" id="sv" aria-label="Sauvegarder mes saisies">${I('telecharger')}${r ? 'Sauvegarder' : 'Sauvegarder mes saisies'}</button></div></div></main>${barre('recap')}`);
+    $$('tr[data-n]').forEach(x => x.onclick = () => { const n = +x.dataset.n; aller(faite(n) && (ctl(n).aCompleter || ctl(n).complement) ? 'complement/' + n : 'controle/' + n); });
+    if ($('#voir')) $('#voir').onclick = async () => { const y = $('main').scrollTop; await VUES.recap(!tout); $('main').scrollTop = y; };
+    $('#sv').onclick = sauvegarder; if ($('#gen')) $('#gen').onclick = () => creerRapport(f, reste.length > 0); if ($('#env')) $('#env').onclick = envoyerRapport;
   },
 
+  /* 10. Réglages */
   async reglages(){
-    const persiste = await navigator.storage?.persisted?.(), e = await navigator.storage?.estimate?.() || {}, av = await Base.lire('reglages', 'avantRestauration');
-    vue(tete('Réglages') + `<main><div class="carte"><h2>Sauvegarde</h2><p class="${modifies().length ? 'ko' : 'ok'}">${modifies().length ? modifies().length + ' saisie(s) non sauvegardée(s)' : 'Tout est sauvegardé'}${sauve ? ` · dernière le ${quand(sauve)}` : ''}</p><button class="btn" id="sv">Sauvegarder mes saisies</button><button class="btn clair" id="rs">Restaurer une sauvegarde</button>${av ? `<button class="btn clair" id="av">Annuler la restauration du ${quand(av.date)}</button>` : ''}<button class="btn clair" data-va="corbeille">Corbeille</button></div>
-      <div class="carte"><h2>Cartes hors réseau</h2><p id="ec" class="pt">Vérification…</p><div class="barre" id="bc"><i style="width:0"></i></div><button class="btn clair" id="cart">Télécharger le secteur</button></div>
-      <div class="carte"><h2>Campagne</h2><label>Année du rapport<input type="number" id="an" inputmode="numeric" min="2020" max="2100" value="${annee}"></label><p class="pt">Les années précédentes sont conservées.</p></div>
+    const persiste = await navigator.storage?.persisted?.(), e = await navigator.storage?.estimate?.() || {}, av = await Base.lire('reglages', 'avantRestauration'), nm = modifies().length;
+    vue(tete('Réglages', '', {sansRetour: true}) + `<main><div class="carte"><h2>Sauvegarde</h2>${nm ? alerteJaune(`${nm} saisie${nm > 1 ? 's' : ''} non sauvegardée${nm > 1 ? 's' : ''}`) : '<p class="ok">✓ Tout est sauvegardé</p>'}${sauve ? `<p class="pt">Dernière sauvegarde le ${quand(sauve)}</p>` : ''}<button class="btn" id="sv">${I('telecharger')}Sauvegarder mes saisies</button><div class="ligne"><button class="btn clair" id="rs">Restaurer</button><button class="btn clair" data-va="corbeille">Corbeille</button></div>${av ? `<button class="btn clair" id="av">Annuler la restauration du ${quand(av.date)}</button>` : ''}</div>
+      <div class="carte"><h2>Cartes hors réseau</h2><p id="ec" class="pt">Vérification…</p><div class="barre" id="bc" hidden><i style="width:0"></i></div><button class="btn clair" id="cart" hidden>Télécharger le secteur</button></div>
+      <div class="carte"><div class="ligne c"><div style="flex:1"><h2>Campagne</h2><span class="pt">Année du rapport</span></div><div class="annee"><input type="number" id="an" aria-label="Année du rapport" inputmode="numeric" min="2020" max="2100" value="${annee}">${I('crayon')}</div></div><p class="pt">Les années précédentes sont conservées.</p></div>
       <div class="carte"><h2>Données</h2><button class="btn clair" id="x">Importer l'Excel des citernes</button><button class="btn clair" id="xe" ${citernes.size ? '' : 'disabled'}>Exporter l'Excel à jour</button><button class="btn clair" id="m">${modeleOk ? 'Remplacer le' : 'Importer le'} rapport de référence</button></div>
-      <div class="carte"><h2>Téléphone</h2><p class="${persiste ? 'ok' : 'ko'}">${persiste ? '✓ Android ne peut pas effacer les données de lui-même.' : '⚠️ Stockage non protégé : installez l\'appli sur l\'écran d\'accueil, puis rouvrez-la.'}</p><p class="pt">Espace utilisé : ${((e.usage || 0) / 1048576).toFixed(0)} Mo · <span id="ver"></span></p></div></main>`);
+      <div class="carte"><h2>Téléphone</h2>${persiste ? '<p class="ok">✓ Android ne peut pas effacer les données de lui-même.</p>' : alerteJaune('Stockage non protégé : installez l\'appli sur l\'écran d\'accueil, puis rouvrez-la.')}<p class="pt">Espace utilisé : ${((e.usage || 0) / 1048576).toFixed(0)} Mo<span id="ver"></span></p></div></main>${barre('reglages')}`);
     $('#sv').onclick = sauvegarder; $('#rs').onclick = restaurer; $('#x').onclick = importerExcel; $('#m').onclick = importerModele;
     if (av) $('#av').onclick = async () => { if (!confirm('Revenir aux données d\'avant la restauration ?')) return; try { await Base.restaurer(await Base.lireSauvegarde(av.blob)); await charger(); toast('Données d\'avant la restauration remises en place'); afficher(); } catch (x){ echec('Retour impossible', x); } };
     $('#xe').onclick = async () => { try { telecharger(await Base.ecrireXlsx(tries().map(c => { const k = ctl(c.numero); return k?.fait ? {...c, precDispo: k.dispo, precRemarque: k.observations} : c; })), `citernes-constantes-${jour()}.xlsx`); toast('Excel enregistré dans Téléchargements'); } catch (x){ echec('Export impossible', x); } };
-    $('#an').onchange = async x => { const a = +x.target.value; if (!(a >= 2020 && a <= 2100)) return; annee = a; rapport = null; await Base.ecrire('reglages', 'annee', a); toast('Campagne ' + a); };
+    $('#an').onchange = async x => { const a = +x.target.value; if (!(a >= 2020 && a <= 2100)) return; annee = a; rapport = null; await Base.ecrire('reglages', 'annee', a); eau(avancee()); toast('Campagne ' + a); };
     navigator.serviceWorker?.controller?.postMessage('version');
-    const etat = async () => { const c = await Base.etatCartes(tries()), ok = !c.manque.length && c.pistes; if (!$('#ec')) return; $('#ec').textContent = ok ? '✓ Secteur complet, utilisable sans réseau' : `${c.total - c.manque.length} morceaux sur ${c.total}${c.pistes ? '' : ', pistes à télécharger'}`; $('#ec').className = ok ? 'ok' : 'pt'; $('#bc i').style.width = (c.total ? (1 - c.manque.length / c.total) * 100 : 0) + '%'; $('#cart').disabled = ok; };
+    const etat = async () => { const c = await Base.etatCartes(tries()), ok = !c.manque.length && c.pistes; if (!$('#ec')) return; $('#ec').textContent = !c.total ? 'Importez d\'abord les citernes.' : ok ? '✓ Secteur complet, utilisable sans réseau' : `${c.total - c.manque.length} morceaux sur ${c.total}${c.pistes ? '' : ', pistes à télécharger'}`; $('#ec').className = ok && c.total ? 'ok' : 'pt'; $('#bc i').style.width = (c.total ? (1 - c.manque.length / c.total) * 100 : 0) + '%'; $('#cart').hidden = $('#bc').hidden = ok; };
     $('#cart').onclick = () => telechargerCartes().then(etat); await etat();
   },
 
   async corbeille(){
     const k = (await Base.cles('corbeille')).sort((a, b) => b - a), v = []; for (const x of k) v.push([x, await Base.lire('corbeille', x)]);
-    vue(tete('Corbeille', 'Les 60 derniers éléments remplacés ou effacés') + `<main>${v.length ? `<div class="liste">${v.map(([x, o]) => `<div class="item"><span class="txt"><b>${esc(o.libelle)}</b><small>${quand(o.ts)}</small></span><button class="lien" data-k="${x}">Remettre</button></div>`).join('')}</div>` : '<p class="pt centre">La corbeille est vide.</p>'}</main>`);
+    vue(tete('Corbeille', 'Les 60 derniers éléments') + `<main>${v.length ? v.map(([x, o]) => `<div class="carte item"><span class="txt"><b>${esc(o.libelle)}</b><small>${quand(o.ts)}</small></span><button class="btn clair petit" data-k="${x}">Remettre</button></div>`).join('') : '<div class="carte centre">La corbeille est vide.</div>'}</main>`);
     $$('[data-k]').forEach(b => b.onclick = async () => {
       const x = +b.dataset.k, o = v.find(e => e[0] === x)[1], d = o.donnees; if (!confirm(`Remettre « ${o.libelle} » ? L'élément actuel ira dans la corbeille.`)) return;
       try {
@@ -364,14 +386,16 @@ function lignes(t){
 }
 
 function formulaire(c){
-  const neuve = !c, d = c ? {...c} : {}, l = (id, t, cl = '', a = '') => `<label class="${cl}">${t}<input type="text" id="f-${id}" value="${esc(d[id])}" ${a}></label>`, choix = k => `<datalist id="dl-${k}">${[...new Set(tries().map(x => x[k]).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
-  vue(tete(neuve ? 'Nouvelle citerne' : 'Infos de la ' + c.numero) + `<main>${neuve ? '<label>Numéro peint sur la citerne<input type="text" id="f-numero" inputmode="numeric" style="font-size:44px;text-align:center;background:var(--plaque);color:#fff;font-weight:750" autocomplete="off"></label>' : ''}
-    <div class="titre"><h2>Position</h2><span id="prec" class="pt">${neuve ? 'GPS en attente' : ''}</span></div><div class="champs">${l('n', 'GPS N')}${l('e', 'GPS E')}${l('carroyage', 'Carroyage DFCI', 'l')}</div><button class="btn clair" id="ici">${neuve ? 'Relever à nouveau' : 'Prendre ma position'}</button>
-    <div class="champs">${l('capacite', 'Capacité (m³)', '', 'inputmode="decimal" list="dl-capacite"')}${l('type', 'Type', '', 'list="dl-type"')}${l('massif', 'Massif', '', 'list="dl-massif"')}${l('atlas', 'Atlas', '', 'inputmode="numeric" list="dl-atlas"')}${l('commune', 'Commune', 'l', 'list="dl-commune"')}${l('lieuDit', 'Lieu-dit (facultatif)')}${l('acces', "Voie d'accès")}${l('nom', 'Petit nom au-dessus du numéro (facultatif)', 'l')}</div>${['capacite', 'type', 'massif', 'atlas', 'commune'].map(choix).join('')}
-    ${neuve ? '' : '<button class="btn danger" id="sup">Retirer cette citerne</button>'}</main><footer><button class="btn" id="ok">${neuve ? 'Créer et contrôler' : 'Enregistrer'}</button></footer>`);
-  let auto = neuve; const poser = () => { if (!pos) return; $('#prec').textContent = `Précision ${pos.acc} m`; if (!auto) return; $('#f-n').value = Citernes.dms(pos.lat); $('#f-e').value = Citernes.dms(pos.lon); $('#f-carroyage').value = Citernes.dfci(pos.lat, pos.lon); if (pos.acc <= 8) auto = false; };
-  gps(true); surPosition(poser); poser(); $('#ici').onclick = () => { if (!pos) return toast('Position GPS en attente'); auto = true; poser(); };
-  for (const k of ['n', 'e']) $('#f-' + k).oninput = () => { auto = false; try { $('#f-carroyage').value = Citernes.dfci(Citernes.decimal($('#f-n').value), Citernes.decimal($('#f-e').value)); } catch {} };
+  const neuve = !c, d = c ? {...c} : {}, l = (id, t, cl = '', a = '', ph = 'À saisir') => `<label class="ch ${cl}">${t}<input type="text" id="f-${id}" value="${esc(d[id])}" placeholder="${ph}" ${a}></label>`, choix = k => `<datalist id="dl-${k}">${[...new Set(tries().map(x => x[k]).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+  vue(tete(neuve ? 'Nouvelle citerne' : 'Infos de la citerne', '', neuve ? {} : {num: c.numero}) + `<main>${neuve ? '<label class="carte" style="gap:7px"><h2>Numéro peint sur la citerne</h2><input type="text" class="plaque" id="f-numero" inputmode="numeric" autocomplete="off" aria-label="Numéro peint sur la citerne"></label>' : ''}
+    <div class="carte"><div class="titre"><h2>Position</h2><span id="prec" class="pt">${neuve ? 'GPS en attente' : ''}</span></div>${trio(d.n || '…', d.e || '…', d.carroyage || '…')}<button class="btn clair" id="ici">${I('epingle')}Relever à nouveau</button></div>
+    <div class="carte"><div class="champs">${l('capacite', 'Capacité (m³)', '', 'inputmode="decimal" list="dl-capacite"')}${l('type', 'Type', '', 'list="dl-type"')}${l('massif', 'Massif', '', 'list="dl-massif"')}${l('atlas', 'Atlas', '', 'inputmode="numeric" list="dl-atlas"')}${l('commune', 'Commune', 'l', 'list="dl-commune"')}${l('lieuDit', 'Lieu dit', '', '', 'Facultatif')}${l('acces', "Voie d'accès")}${l('nom', 'Petit nom au-dessus du numéro', 'l', '', 'Facultatif')}</div><details><summary class="lien">Corriger la position à la main</summary><div class="champs">${l('n', 'GPS N')}${l('e', 'GPS E')}${l('carroyage', 'Carroyage DFCI', 'l')}</div></details></div>${['capacite', 'type', 'massif', 'atlas', 'commune'].map(choix).join('')}
+    ${neuve ? '' : '<button class="btn danger" id="sup">Retirer cette citerne</button>'}</main>${bas('ok', neuve ? 'Créer et contrôler' : 'Enregistrer')}`);
+  const montrer = () => { $('#tn').textContent = $('#f-n').value || '…'; $('#te').textContent = $('#f-e').value || '…'; $('#td').textContent = $('#f-carroyage').value || '…'; };
+  let auto = neuve; const poser = () => { if (!pos) return; $('#prec').textContent = `Précision ${pos.acc} m`; if (!auto) return; $('#f-n').value = Citernes.dms(pos.lat); $('#f-e').value = Citernes.dms(pos.lon); $('#f-carroyage').value = Citernes.dfci(pos.lat, pos.lon); montrer(); if (pos.acc <= 8) auto = false; };
+  gps(true); surPosition(poser); poser(); $('#ici').onclick = () => { if (!pos) return toast('Position GPS en attente'); auto = true; poser(); toast('Position relevée'); };
+  for (const k of ['n', 'e']) $('#f-' + k).oninput = () => { auto = false; try { $('#f-carroyage').value = Citernes.dfci(Citernes.decimal($('#f-n').value), Citernes.decimal($('#f-e').value)); } catch {} montrer(); };
+  $('#f-carroyage').oninput = montrer;
   $('#ok').onclick = async () => {
     const x = {...d}; for (const k of ['carroyage', 'capacite', 'type', 'massif', 'atlas', 'commune', 'lieuDit', 'acces', 'nom']) x[k] = $('#f-' + k).value.trim(); x.capacite = +x.capacite.replace(',', '.') || x.capacite;
     if (neuve){ x.numero = +$('#f-numero').value.trim(); if (!Number.isInteger(x.numero) || x.numero <= 0) return toast('Tapez le numéro peint sur la citerne'); if (citernes.has(x.numero)){ if (confirm(`La ${x.numero} existe déjà. Ouvrir son contrôle ?`)) aller('controle/' + x.numero, true); return; } }
@@ -389,9 +413,9 @@ async function importerExcel(){
   try { r = await Base.lireConstantes(f); } catch (e){ return echec('Import impossible', e); }
   const neuves = r.citernes.filter(c => !citernes.has(c.numero)), absentes = tries().filter(c => !r.citernes.some(x => x.numero === c.numero)), li = l => `<ul class="simple">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
   quitter?.(); quitter = null;
-  vue(tete('Vérifier avant d\'importer', esc(f.name)) + `<main><div class="trois"><div class="carte"><strong>${r.citernes.length}</strong>lues</div><div class="carte"><strong>${neuves.length}</strong>nouvelles</div><div class="carte"><strong>${r.citernes.length - neuves.length}</strong>mises à jour</div></div>
-    ${r.erreurs.length ? `<div class="note r"><b>Lignes non importées</b>${li(r.erreurs)}</div>` : ''}${r.avis.length ? `<div class="note"><b>À vérifier</b> (importées telles quelles)${li(r.avis)}</div>` : ''}${absentes.length ? `<div class="note"><b>Absentes du tableau, gardées :</b> ${absentes.map(c => c.numero).join(', ')}</div>` : ''}
-    <div class="liste">${r.citernes.map(c => `<div class="item"><span class="num">${c.numero}</span><span class="txt"><b>${lieu(c)}</b><small>${esc(c.carroyage)} · ${esc(c.acces)} · ${esc(c.capacite)} m³</small></span></div>`).join('')}</div><p class="pt">Vos contrôles et vos photos ne sont pas touchés.</p></main><footer><button class="btn clair" id="non">Annuler</button><button class="btn" id="ok">Importer</button></footer>`);
+  vue(tete('Vérifier avant d\'importer', esc(f.name), {sansRetour: true}) + `<main><div class="trois"><div class="carte"><strong>${r.citernes.length}</strong>lues</div><div class="carte"><strong>${neuves.length}</strong>nouvelles</div><div class="carte"><strong>${r.citernes.length - neuves.length}</strong>mises à jour</div></div>
+    ${r.erreurs.length ? `<div class="note"><b class="ko">Lignes non importées</b>${li(r.erreurs)}</div>` : ''}${r.avis.length ? `<div class="note"><b>À vérifier</b> (importées telles quelles)${li(r.avis)}</div>` : ''}${absentes.length ? `<div class="note"><b>Absentes du tableau, gardées :</b> ${absentes.map(c => c.numero).join(', ')}</div>` : ''}
+    ${r.citernes.map(c => `<div class="carte item"><span class="num">${c.numero}</span><span class="txt"><b>${lieu(c)}</b><small>${esc(c.carroyage)} · ${esc(c.acces)} · ${esc(c.capacite)} m³</small></span></div>`).join('')}<div class="carte">Vos contrôles et vos photos ne sont pas touchés.</div></main><div class="bas"><button class="btn clair" id="non">Annuler</button><button class="btn" id="ok">Importer</button></div>`);
   $('#non').onclick = afficher;
   $('#ok').onclick = async () => {
     try {
@@ -403,7 +427,7 @@ async function importerExcel(){
   };
 }
 function suite(){
-  vue(tete('Citernes importées') + `<main><div class="carte"><h2>2. Rapport de référence (.pptx)</h2><p class="pt">Le rapport de la dernière campagne : il fixe le format des fiches.</p><button class="btn" id="m">Importer le rapport</button></div><button class="btn clair" id="p">Plus tard</button></main>`);
+  vue(tete('Citernes importées', '', {sansRetour: true}) + `<main><div class="carte"><h2>2. Rapport de référence (.pptx)</h2><p class="pt">Le rapport de la dernière campagne : il fixe le format des fiches.</p><button class="btn" id="m">Importer le rapport</button></div><button class="btn clair" id="p">Plus tard</button></main>`);
   $('#m').onclick = importerModele; $('#p').onclick = () => { aller('liste', true); afficher(); if (navigator.onLine) telechargerCartes(); };
 }
 async function importerModele(){
@@ -437,7 +461,7 @@ async function restaurer(){
 
 /* ---------- Rapport ---------- */
 async function creerRapport(f, provisoire){
-  const b = $('#gen'), avis = []; b.disabled = true; $('#sortie').innerHTML = ''; $('#pb').hidden = false; await file; const t = Date.now();
+  const b = $('#gen'), avis = []; b.disabled = true; $('#pb').hidden = false; await file; const t = Date.now();
   try {
     const fiches = []; for (const c of f){ const k = ctl(c.numero); fiches.push({...c, niveau: k.niveau / 10, dispo: k.dispo, date: fr(k.date), observations: k.observations, complement: k.complement, photo: await Base.lire('photos', cle(c.numero))}); }
     const sp = fiches.filter(x => !x.photo); if (sp.length) throw new Error('photo manquante : ' + sp.map(x => x.numero).join(', '));
@@ -445,11 +469,11 @@ async function creerRapport(f, provisoire){
     rapport = {blob, nom: `CIT-DFCI-${annee}${provisoire ? '-PROVISOIRE' : ''}.pptx`, avis, provisoire, t}; if (route()[0] === 'recap') afficher();
   } catch (e){ echec('Rapport impossible', e); if (route()[0] === 'recap') afficher(); }
 }
-function sortieRapport(){
-  const r = rapport, fic = new File([r.blob], r.nom, {type: r.blob.type}), partage = !!navigator.canShare?.({files: [fic]}), fait = async () => { if (!r.provisoire){ envoi = r.t; await Base.ecrire('reglages', 'envoi', envoi); } };
-  $('#sortie').innerHTML = `<p class="ok">✓ ${esc(r.nom)} prêt (${(r.blob.size / 1048576).toFixed(1).replace('.', ',')} Mo)</p>${r.avis.map(a => `<p class="ko">${esc(a)}</p>`).join('')}<div class="ligne" style="margin-top:8px">${partage ? '<button class="btn" id="part">Envoyer</button>' : ''}<button class="btn ${partage ? 'clair' : ''}" id="tel">Télécharger</button></div>${partage ? '' : '<p class="pt">Ce navigateur ne sait pas joindre un .pptx directement : téléchargez-le, puis joignez-le depuis Gmail ou Drive (dossier Téléchargements).</p>'}`;
-  $('#tel').onclick = async () => { telecharger(r.blob, r.nom); await fait(); toast('✓ Rapport dans Téléchargements'); };
-  if (partage) $('#part').onclick = async () => { try { await navigator.share({files: [fic], title: r.nom}); await fait(); } catch (e){ if (e.name !== 'AbortError'){ telecharger(r.blob, r.nom); await fait(); toast('Partage refusé par le téléphone : rapport enregistré dans Téléchargements, joignez-le à votre mail.', 8000); } } };
+async function envoyerRapport(){
+  const r = rapport, fic = new File([r.blob], r.nom, {type: r.blob.type}), fait = async () => { if (!r.provisoire){ envoi = r.t; await Base.ecrire('reglages', 'envoi', envoi); } };
+  const enregistre = async () => { telecharger(r.blob, r.nom); await fait(); toast('Rapport enregistré dans Téléchargements. Joignez-le depuis Gmail ou Drive.', 9000); };
+  if (!navigator.canShare?.({files: [fic]})) return enregistre();   // Chrome n'accepte pas les .pptx dans le partage
+  try { await navigator.share({files: [fic], title: r.nom}); await fait(); } catch (e){ if (e.name !== 'AbortError') await enregistre(); }
 }
 
 /* ---------- Démarrage ---------- */
@@ -467,11 +491,12 @@ async function hors(){
     const pret = w => { if (!w || !navigator.serviceWorker.controller) return; attente = w; if (route()[0] === 'liste') afficher(); };
     pret(r.waiting); r.addEventListener('updatefound', () => { const w = r.installing; w.addEventListener('statechange', () => w.state === 'installed' && pret(w)); });
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (premiere){ premiere = false; return; } location.reload(); });
-    navigator.serviceWorker.addEventListener('message', e => { if (e.data.version && $('#ver')) $('#ver').textContent = 'version ' + e.data.version; });
+    navigator.serviceWorker.addEventListener('message', e => { if (e.data.version && $('#ver')) $('#ver').textContent = ' · version ' + e.data.version; });
+    navigator.serviceWorker.controller?.postMessage('version');
   } catch { toast('⚠️ Ouverture hors réseau non activée', 6000); }
 }
 (async () => {
-  try { await Base.ouvrir(); await charger(); } catch (e){ vue('<main></main>'); return alerte('Stockage du téléphone inaccessible : ' + (e?.message || e) + '. Fermez la navigation privée et rouvrez l\'appli.'); }
+  try { await Base.ouvrir(); await charger(); } catch (e){ $('#vue').innerHTML = ''; return alerte('Stockage du téléphone inaccessible : ' + (e?.message || e) + '. Fermez la navigation privée et rouvrez l\'appli.'); }
   if (!location.hash && mem.get('route')) history.replaceState(null, '', mem.get('route'));   // reprise là où vous étiez
   await afficher(); hors(); if (citernes.size) navigator.storage?.persist?.();
 })();
