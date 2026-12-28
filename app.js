@@ -127,7 +127,7 @@ const TRACES = {
 };
 const I = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${TRACES[n]}</svg>`;
 function vue(h){ $('#vue').innerHTML = h; $('#vue').classList.toggle('avecbarre', !!$('nav')); }
-const eau = p => { $('#eau').style.height = Math.max(0, Math.min(.965, p)) * 100 + '%'; };
+const eau = p => { p = Math.max(0, Math.min(.965, p)); $('#eau').style.height = p * 100 + '%'; document.documentElement.style.setProperty('--niveau0', p * 100 + '%'); mem.set('niveau', p); };   // l'animation d'ouverture finit à ce niveau
 const avancee = () => citernes.size ? tries().filter(c => faite(c.numero)).length / citernes.size : 0;
 const bSoleil = () => `<button class="carre" data-soleil aria-label="Affichage plein soleil" aria-pressed="${document.body.classList.contains('soleil')}">${I('soleil')}</button>`;
 const bRetour = `<button class="carre" data-va="retour" aria-label="Retour">${I('retour')}</button>`;
