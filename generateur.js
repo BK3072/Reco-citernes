@@ -12,10 +12,15 @@ const Citernes = (() => {
   const exige = (v, quoi) => { if (!v) throw new Error('Référence inattendue : ' + quoi + ' introuvable'); return v; };
 
   /* ---------- GPS et carroyage DFCI ---------- */
-  function decimal(s){ // 43°33'26.6" -> degrés
+  function decimal(s){ // 43°12'34.5" ou 43.2096 -> degrés
     const v = String(s).replace(/,/g, '.').match(/\d+(?:\.\d+)?/g);
-    if (!v || v.length !== 3) throw new Error('GPS illisible : ' + s);
+    if (v?.length === 1 && /\./.test(v[0])) return +v[0];
+    if (!v || v.length !== 3 || v[1] >= 60 || v[2] >= 60) throw new Error('GPS illisible : ' + s);
     return +v[0] + v[1] / 60 + v[2] / 3600;
+  }
+  function dms(v){ // degrés -> 43°12'34.5"
+    const t = Math.round(v * 36000), d = Math.floor(t / 36000), m = Math.floor(t % 36000 / 600), s = (t % 600) / 10;
+    return `${d}°${String(m).padStart(2, '0')}'${s.toFixed(1).padStart(4, '0')}"`;
   }
   function lambert2e(lat, lon){ // WGS84 -> NTF -> Lambert II étendu
     const rad = Math.PI / 180, {sin, cos, sqrt, log, tan, exp, hypot, atan2} = Math;
@@ -42,9 +47,19 @@ const Citernes = (() => {
   async function photo(blob, ratio){ // recadrée aux proportions du cadre, 1000 px, JPEG 70 %
     const b = await createImageBitmap(blob, {imageOrientation: 'from-image'});
     const w = Math.min(b.width, b.height * ratio), h = w / ratio, W = Math.min(1000, w), [c, x] = toile(W, W / ratio);
+    if (blob.type === 'image/jpeg' && b.width <= 1000 && Math.abs(b.width / b.height / ratio - 1) < .01){ b.close(); return blob; }   // déjà prête
     x.drawImage(b, (b.width - w) / 2, (b.height - h) / 2, w, h, 0, 0, c.width, c.height); b.close();
     return jpeg(c, .70);
   }
+  /* Origine des cartes : le réseau par défaut ; l'appli la remplace par sa réserve hors réseau */
+  const source = {
+    async tuile(z, x, y){
+      const r = await fetch(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}&FORMAT=image/png`);
+      if (!r.ok) throw new Error('carte IGN indisponible (' + r.status + ')');
+      return r.blob();
+    },
+    pistes: (...b) => pistes(...b)
+  };
   /* Pistes DFCI (BD TOPO de l'IGN) : tracé et numéro, dans une emprise en degrés */
   async function pistes(o, s, e, n){
     const q = new URLSearchParams({SERVICE: 'WFS', VERSION: '2.0.0', REQUEST: 'GetFeature', TYPENAMES: 'BDTOPO_V3:troncon_de_route', OUTPUTFORMAT: 'application/json', SRSNAME: 'EPSG:4326', COUNT: 5000,
@@ -54,7 +69,7 @@ const Citernes = (() => {
     return (await r.json()).features.map(f => ({num: f.properties.cpx_numero || '', cat: f.properties.categorie_dfci || '',
       lignes: f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [f.geometry.coordinates]}));
   }
-  function tracerPistes(x, liste, w, h, enPx){
+  function tracerPistes(x, liste, w, h, enPx, centre = [w / 2, h / 2]){
     const L = liste.map(p => ({...p, hc: /^Hors/.test(p.cat), px: p.lignes.map(l => l.map(enPx))})), trace = (p, larg, coul, tirets = []) => {
       x.lineWidth = larg; x.strokeStyle = coul; x.setLineDash(tirets); for (const l of p.px){ x.beginPath(); l.forEach((c, i) => x[i ? 'lineTo' : 'moveTo'](...c)); x.stroke(); } };
     x.save(); x.lineJoin = 'round'; x.lineCap = 'butt';
@@ -63,7 +78,7 @@ const Citernes = (() => {
     for (const p of L) if (!p.hc) trace(p, 6, '#e8000b');
     for (const p of L) if (/^1/.test(p.cat)) trace(p, 1.8, '#fff');
     x.setLineDash([]); x.font = 'bold 14px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
-    const poses = [[w / 2, h / 2]];
+    const poses = [centre];
     for (const num of new Set(L.map(p => p.num).filter(Boolean))){    // un numéro par piste, le plus loin possible des autres
       let best = null;
       for (const p of L) if (p.num === num) for (const l of p.px) for (let i = 1; i < l.length; i++){
@@ -80,26 +95,31 @@ const Citernes = (() => {
     x.restore();
     return poses.length > 1;
   }
-  async function carte(lat, lon, ratio, acces, zoom = 15){ // Plan IGN centré sur la citerne ; la flèche est la forme d'origine de la fiche
-    const w = 420, h = Math.round(w / ratio), k = 2, n = 2 ** zoom * 256, [c, x] = toile(w * k, h * k);  // agrandie 2 fois : noms lisibles à l'impression
+  /* Carte IGN + pistes. cadrage {lat, lon, zoom, largeur} : la vue choisie dans l'appli ; sinon centrée sur la citerne.
+     Rend l'image et la position de la citerne dans l'image (0 à 1) : la flèche est la forme d'origine de la fiche. */
+  async function carte(lat, lon, ratio, acces, cadrage){
+    const c0 = cadrage || {lat, lon, zoom: 15, largeur: 420}, zoom = c0.zoom, w = c0.largeur, h = Math.round(w / ratio), k = 840 / w, n = 2 ** zoom * 256, [c, x] = toile(w * k, h * k);
     x.scale(k, k);
-    const x0 = Math.round((lon + 180) / 360 * n - w / 2), y0 = Math.round((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n - h / 2), l = [];
+    const X = v => (v + 180) / 360 * n, Y = v => (1 - Math.asinh(Math.tan(v * Math.PI / 180)) / Math.PI) / 2 * n;
+    const x0 = Math.round(X(c0.lon) - w / 2), y0 = Math.round(Y(c0.lat) - h / 2), cx = X(lon) - x0, cy = Y(lat) - y0, l = [];
+    if (cx < 0 || cy < 0 || cx > w || cy > h) return carte(lat, lon, ratio, acces);   // cadrage devenu faux (GPS corrigé)
     for (let i = Math.floor(x0 / 256); i * 256 < x0 + w; i++) for (let j = Math.floor(y0 / 256); j * 256 < y0 + h; j++) l.push([i, j]);
-    await Promise.all(l.map(async ([i, j]) => {
-      const r = await fetch(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX=${zoom}&TILEROW=${j}&TILECOL=${i}&FORMAT=image/png`);
-      if (!r.ok) throw new Error('carte IGN indisponible (' + r.status + ')');
-      x.drawImage(await createImageBitmap(await r.blob()), i * 256 - x0, j * 256 - y0);
-    }));
+    await Promise.all(l.map(async ([i, j]) => x.drawImage(await createImageBitmap(await source.tuile(zoom, i, j)), i * 256 - x0, j * 256 - y0, 256, 256)));
     const lonDe = v => v / n * 360 - 180, latDe = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * v / n))) * 180 / Math.PI;
-    const P0 = await pistes(lonDe(x0), latDe(y0 + h), lonDe(x0 + w), latDe(y0)), sansEspace = t => String(t || '').replace(/\s/g, '').toUpperCase();
-    tracerPistes(x, P0, w, h, ([lo, la]) => [(lo + 180) / 360 * n - x0, (1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * n - y0]);
+    const P0 = await source.pistes(lonDe(x0), latDe(y0 + h), lonDe(x0 + w), latDe(y0)), sansEspace = t => String(t || '').replace(/\s/g, '').toUpperCase();
+    tracerPistes(x, P0, w, h, ([lo, la]) => [X(lo) - x0, Y(la) - y0], [cx, cy]);
     if (P0.some(p => sansEspace(p.num) === sansEspace(acces))) acces = '';   // déjà écrit le long de la piste
     x.fillStyle = '#19a0e0'; x.strokeStyle = '#fff'; x.lineWidth = 2;
-    x.beginPath(); x.arc(w / 2, h / 2, 6, 0, 7); x.fill(); x.stroke();
+    x.beginPath(); x.arc(cx, cy, 6, 0, 7); x.fill(); x.stroke();
     x.textBaseline = 'middle'; x.lineJoin = 'round';
-    if (acces){ x.font = 'bold 18px Arial'; x.lineWidth = 4; x.strokeText(acces, w / 2 + 12, h / 2); x.fillStyle = '#e00000'; x.fillText(acces, w / 2 + 12, h / 2, w / 2 - 16); }
+    if (acces){ const m = Math.max(60, w - cx - 16); x.font = 'bold 18px Arial'; x.lineWidth = 4; x.strokeText(acces, cx + 12, cy, m); x.fillStyle = '#e00000'; x.fillText(acces, cx + 12, cy, m); }
     x.font = '9px Arial'; x.textAlign = 'right'; x.lineWidth = 2; x.strokeText('© IGN', w - 4, h - 8); x.fillStyle = '#333'; x.fillText('© IGN', w - 4, h - 8);
-    return jpeg(c, .85);
+    return {blob: await jpeg(c, .85), px: cx / w, py: cy / h};
+  }
+  async function carteVide(ratio){
+    const [c, x] = toile(840, 840 / ratio); x.fillStyle = '#eef1f2'; x.fillRect(0, 0, c.width, c.height);
+    x.fillStyle = '#555'; x.font = '40px Arial'; x.textAlign = 'center'; x.fillText('Carte à ajouter', c.width / 2, c.height / 3);
+    return {blob: await jpeg(c, .85), px: .5, py: .5};
   }
 
   /* ---------- Texte : on garde la mise en forme du premier segment ---------- */
@@ -133,7 +153,7 @@ const Citernes = (() => {
     return m;
   }
 
-  async function remplirFiche(modele, f, annee, sortie){
+  async function remplirFiche(modele, f, annee, sortie, avertir){
     const d = modele.cloneNode(true), sp = tous(d, P, 'sp'), pics = tous(d, P, 'pic').sort((a, b) => boite(a).x - boite(b).x);
     const quoi = (test, nom) => exige(sp.find(s => { const b = boite(s); return b && test(texte(s), b, tous(s, A, 'prstGeom')[0]?.getAttribute('prst')); }), nom);
     const lat = decimal(f.n), lon = decimal(f.e);
@@ -167,9 +187,11 @@ const Citernes = (() => {
     const ids = pics.map(p => tous(p, A, 'blip')[0].getAttributeNS(R, 'embed')), bp = boite(pics[0]), bc = boite(pics[1]);
     tous(pics[0], A, 'srcRect').forEach(s => s.remove());
     sortie[ids[0]] = await photo(f.photo, bp.w / bp.h);
-    sortie[ids[1]] = await carte(lat, lon, bc.w / bc.h, f.acces);
+    const ratio = bc.w / bc.h;
+    const plan = await carte(lat, lon, ratio, f.acces, f.cadrage).catch(e => { avertir(`Carte de la ${f.numero} absente : ${e.message}`); return carteVide(ratio); });
+    sortie[ids[1]] = plan.blob;
     const fl = quoi((t, b, g) => g === 'rightArrow', 'flèche'), fb = boite(fl);
-    place(fl, bc.x + bc.w / 2 - fb.w - .16 * CM, bc.y + bc.h / 2 - fb.h / 2);
+    place(fl, Math.max(bc.x, bc.x + bc.w * plan.px - fb.w - .16 * CM), bc.y + bc.h * plan.py - fb.h / 2);
     return d;
   }
 
@@ -190,74 +212,96 @@ const Citernes = (() => {
     return mNon;
   }
 
-  /* precedents : [{numero, dispo, observations}] de la campagne précédente, pour la dernière page */
-  async function generer(reference, fiches, precedents, {annee, date}){
-    const z = await JSZip.loadAsync(reference), lire = async p => new DOMParser().parseFromString(await exige(z.file(p), p).async('string'), 'application/xml');
+  /* ---------- Paquet .pptx ---------- */
+  async function ouvrir(donnees){
+    const z = await JSZip.loadAsync(donnees), lire = async p => new DOMParser().parseFromString(await exige(z.file(p), p).async('string'), 'application/xml');
     const ecrireXml = (p, d) => z.file(p, '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + new XMLSerializer().serializeToString(d).replace(/^<\?xml[^>]*\?>\s*/, ''));
     const relDe = p => p.replace(/([^/]+)$/, '_rels/$1.rels'), pres = 'ppt/presentation.xml';
     const dp = await lire(pres), dr = await lire(relDe(pres)), ct = await lire('[Content_Types].xml');
     const rels = new Map(tous(dr, REL, 'Relationship').map(r => [r.getAttribute('Id'), r])), liste = tous(dp, P, 'sldId');
+    exige(liste.length >= 4, 'page de garde, récapitulatif, fiches et dernière page');
     const chemin = s => 'ppt/' + rels.get(s.getAttributeNS(R, 'id')).getAttribute('Target');
-    fiches = [...fiches].sort((a, b) => a.numero - b.numero);
     // modèle : première fiche à deux images, avec le petit nom au-dessus du numéro et sans étiquette d'année cachée
-    let modele, modeleRels, anciennes = liste.slice(2, -1);
+    let sModele, modele, modeleRels; const anciennes = liste.slice(2, -1);
     for (const s of anciennes){
       const d = await lire(chemin(s)), t = tous(d, P, 'sp').map(x => [texte(x), boite(x)]);
-      if (tous(d, P, 'pic').length === 2 && t.filter(([x]) => /^20\d\d$/.test(x)).length === 1 && t.some(([x, b]) => /[A-Z]/.test(x) && b && b.y > 3.3 * CM && b.y < 4.5 * CM)){ modele = d; modeleRels = await lire(relDe(chemin(s))); break; }
+      if (tous(d, P, 'pic').length === 2 && t.filter(([x]) => /^20\d\d$/.test(x)).length === 1 && t.some(([x, b]) => /[A-Z]/.test(x) && b && b.y > 3.3 * CM && b.y < 4.5 * CM)){ sModele = s; modele = d; modeleRels = await lire(relDe(chemin(s))); break; }
     }
     exige(modele, 'fiche modèle');
-    // page de garde
-    const cGarde = chemin(liste[0]), garde = await lire(cGarde), gr = await lire(relDe(cGarde));
+    const sections = () => [...dp.getElementsByTagName('p14:sldId')], secFiches = sections().find(s => s.getAttribute('id') === sModele.getAttribute('id'))?.parentNode;
+    function retirer(s){
+      const c = chemin(s); z.remove(c); z.remove(relDe(c)); rels.get(s.getAttributeNS(R, 'id')).remove();
+      sections().filter(x => x.getAttribute('id') === s.getAttribute('id')).forEach(x => x.remove()); s.remove();
+    }
+    async function fermer(){
+      ecrireXml(pres, dp); ecrireXml(relDe(pres), dr);
+      // images orphelines supprimées, PNG restants en JPEG 85 (sauf transparence)
+      const utiles = new Set();
+      for (const p of Object.keys(z.files).filter(n => /_rels\/[^/]+\.rels$/.test(n))){
+        const d = await lire(p); let change = false;
+        for (const r of tous(d, REL, 'Relationship')){
+          const m = /media\/([^/]+)$/.exec(r.getAttribute('Target')); if (!m) continue;
+          const src = 'ppt/media/' + m[1]; let dest = src;
+          if (/\.png$/i.test(src) && z.file(src)){
+            const b = await createImageBitmap(await z.file(src).async('blob')), [k, x] = toile(b.width, b.height); x.clearRect(0, 0, k.width, k.height); x.drawImage(b, 0, 0); b.close();
+            const px = x.getImageData(0, 0, k.width, k.height).data; let opaque = true; for (let i = 3; i < px.length; i += 4) if (px[i] < 255){ opaque = false; break; }
+            if (opaque){ dest = src.replace(/\.png$/i, '-c.jpeg'); z.file(dest, await jpeg(k, .85)); r.setAttribute('Target', r.getAttribute('Target').replace(/[^/]+$/, dest.split('/').pop())); change = true; }
+          }
+          utiles.add(dest);
+        }
+        if (change) ecrireXml(p, d);
+      }
+      for (const n of Object.keys(z.files)) if (/^ppt\/media\/./.test(n) && !utiles.has(n)) z.remove(n);
+      for (const o of [...ct.documentElement.children]) if (o.localName === 'Override' && !z.file(o.getAttribute('PartName').slice(1))) o.remove();
+      ecrireXml('[Content_Types].xml', ct);
+      return z.generateAsync({type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
+    }
+    async function alleger(){ // copie haute définition cachée de la page de garde
+      const c = chemin(liste[0]), d = await lire(c), r = await lire(relDe(c));
+      for (const p of tous(d, A, 'ext')) if (/imgProps/.test(p.firstElementChild?.nodeName || '')) p.remove();
+      for (const x of tous(r, REL, 'Relationship')) if (/\.wdp$/.test(x.getAttribute('Target'))) x.remove();
+      ecrireXml(c, d); ecrireXml(relDe(c), r);
+    }
+    return {z, lire, ecrireXml, relDe, dp, dr, ct, liste, chemin, anciennes, sModele, modele, modeleRels, sections, secFiches, retirer, alleger, fermer};
+  }
+  /* Modèle léger tiré de la référence (page de garde, récapitulatif, une fiche, dernière page) : c'est lui qui reste sur le téléphone */
+  async function modeleLeger(reference){
+    const o = await ouvrir(reference);
+    for (const s of o.anciennes) if (s !== o.sModele) o.retirer(s);
+    o.z.remove('ppt/notesSlides'); await o.alleger();
+    return o.fermer();
+  }
+
+  /* precedents : [{numero, dispo, observations}] de la campagne précédente, pour la dernière page */
+  async function generer(reference, fiches, precedents, {annee, date, progres = () => {}, avertir = () => {}}){
+    const o = await ouvrir(reference), {z, lire, ecrireXml, relDe, dr, ct, liste, chemin} = o;
+    fiches = [...fiches].sort((a, b) => a.numero - b.numero); annee = String(annee);
+    const cGarde = chemin(liste[0]), garde = await lire(cGarde);
     for (const t of tous(garde, A, 't')) t.textContent = t.textContent.replace(/^20\d\d$/, annee).replace(/^Le \d\d\/\d\d\/20\d\d$/, 'Le ' + date);
-    for (const p of tous(garde, A, 'ext')) if (/imgProps/.test(p.firstElementChild?.nodeName || '')) p.remove(); // copie haute définition cachée
-    for (const r of tous(gr, REL, 'Relationship')) if (/\.wdp$/.test(r.getAttribute('Target'))) r.remove();
-    ecrireXml(cGarde, garde); ecrireXml(relDe(cGarde), gr);
-    const cRecap = chemin(liste[1]), recap = await lire(cRecap); const caseNon = remplirRecap(recap, fiches, annee); ecrireXml(cRecap, recap);
+    ecrireXml(cGarde, garde); await o.alleger();
+    const cRecap = chemin(liste[1]), recap = await lire(cRecap);
+    const caseNon = remplirRecap(recap, fiches, annee); ecrireXml(cRecap, recap);
     const cFin = chemin(liste.at(-1)), derniere = await lire(cFin);
     remplirRecap(derniere, [...precedents].sort((a, b) => a.numero - b.numero), String(annee - 1), caseNon); ecrireXml(cFin, derniere);
-    // retrait des anciennes fiches
-    const sections = [...dp.getElementsByTagName('p14:sldId')], secFiches = sections.find(s => s.getAttribute('id') === anciennes[0].getAttribute('id'))?.parentNode;
-    for (const s of anciennes){
-      const c = chemin(s); z.remove(c); z.remove(relDe(c)); rels.get(s.getAttributeNS(R, 'id')).remove();
-      sections.filter(x => x.getAttribute('id') === s.getAttribute('id')).forEach(x => x.remove()); s.remove();
-    }
-    z.remove('ppt/notesSlides'); 
-    // nouvelles fiches
+    for (const s of o.anciennes) o.retirer(s);
+    z.remove('ppt/notesSlides');
     const fin = liste.at(-1); let idMax = Math.max(...liste.map(s => +s.getAttribute('id')));
     for (const [i, f] of fiches.entries()){
-      const c = `ppt/slides/fiche${i + 1}.xml`, imgs = {}, d = await remplirFiche(modele, f, annee, imgs), r = modeleRels.cloneNode(true);
-      for (const [id, blob] of Object.entries(imgs)){
-        const m = `fiche${i + 1}-${id === Object.keys(imgs)[0] ? 'photo' : 'carte'}.jpeg`; z.file('ppt/media/' + m, blob);
+      progres(i, fiches.length, f.numero);
+      const c = `ppt/slides/fiche${i + 1}.xml`, imgs = {}, d = await remplirFiche(o.modele, f, annee, imgs, avertir), r = o.modeleRels.cloneNode(true);
+      for (const [k, [id, blob]] of Object.entries(imgs).entries()){
+        const m = `fiche${i + 1}-${k ? 'carte' : 'photo'}.jpeg`; z.file('ppt/media/' + m, blob);
         tous(r, REL, 'Relationship').find(x => x.getAttribute('Id') === id).setAttribute('Target', '../media/' + m);
       }
       ecrireXml(c, d); ecrireXml(relDe(c), r);
       const rid = 'rIdFiche' + (i + 1), n = dr.createElementNS(REL, 'Relationship');
       n.setAttribute('Id', rid); n.setAttribute('Type', R + '/slide'); n.setAttribute('Target', c.slice(4)); dr.documentElement.append(n);
       const s = fin.cloneNode(false); s.setAttribute('id', ++idMax); s.setAttributeNS(R, 'r:id', rid); fin.before(s);
-      if (secFiches){ const q = sections[0].cloneNode(false); q.setAttribute('id', idMax); secFiches.append(q); }
-      const o = ct.createElementNS(ct.documentElement.namespaceURI, 'Override'); o.setAttribute('PartName', '/' + c); o.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml'); ct.documentElement.append(o);
+      if (o.secFiches){ const q = o.sections()[0].cloneNode(false); q.setAttribute('id', idMax); o.secFiches.append(q); }
+      const v = ct.createElementNS(ct.documentElement.namespaceURI, 'Override'); v.setAttribute('PartName', '/' + c); v.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml'); ct.documentElement.append(v);
     }
-    ecrireXml(pres, dp); ecrireXml(relDe(pres), dr);
-    // images restantes en JPEG 85 (sauf transparence), images orphelines supprimées
-    const utiles = new Set();
-    for (const p of Object.keys(z.files).filter(n => /_rels\/[^/]+\.rels$/.test(n))){
-      const d = await lire(p); let change = false;
-      for (const r of tous(d, REL, 'Relationship')){
-        const m = /media\/([^/]+)$/.exec(r.getAttribute('Target')); if (!m) continue;
-        const src = 'ppt/media/' + m[1]; let dest = src;
-        if (/\.png$/i.test(src) && z.file(src)){
-          const b = await createImageBitmap(await z.file(src).async('blob')), [k, x] = toile(b.width, b.height); x.clearRect(0, 0, k.width, k.height); x.drawImage(b, 0, 0);
-          const px = x.getImageData(0, 0, k.width, k.height).data; let opaque = true; for (let i = 3; i < px.length; i += 4) if (px[i] < 255){ opaque = false; break; }
-          if (opaque){ dest = src.replace(/\.png$/i, '-c.jpeg'); z.file(dest, await jpeg(k, .85)); r.setAttribute('Target', r.getAttribute('Target').replace(/[^/]+$/, dest.split('/').pop())); change = true; }
-        }
-        utiles.add(dest);
-      }
-      if (change) ecrireXml(p, d);
-    }
-    for (const n of Object.keys(z.files)) if (/^ppt\/media\/./.test(n) && !utiles.has(n)) z.remove(n);
-    for (const o of [...ct.documentElement.children]) if (o.localName === 'Override' && !z.file(o.getAttribute('PartName').slice(1))) o.remove();
-    ecrireXml('[Content_Types].xml', ct);
-    return z.generateAsync({type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
+    progres(fiches.length, fiches.length);
+    return o.fermer();
   }
-  return {generer, dfci, decimal};
+  return {generer, modeleLeger, dfci, decimal, dms, photo, pistes, source, RATIO_PHOTO: 5111340 / 3182237, RATIO_CARTE: 3400424 / 3150801};
 })();

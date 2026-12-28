@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://data.geopf.fr; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1e3a5f">
+<title>Reco citernes DFCI</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="alerte" role="alert" hidden></div>
+<div id="vue"></div>
+<div id="toast" role="status" hidden></div>
+<div id="cam" hidden>
+  <div class="viseur"><video id="video" playsinline muted></video></div>
+  <p>Cadrez la citerne : l'image aura exactement ce format dans la fiche.</p>
+  <div class="ligne"><button class="btn clair" id="camnon">Annuler</button><button class="btn" id="camoui">Prendre la photo</button></div>
+</div>
+<input type="file" id="fphoto" accept="image/*" hidden>
+<input type="file" id="fexcel" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+<input type="file" id="fmodele" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
+<input type="file" id="fsauve" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" hidden>
+<script src="lib/jszip.min.js"></script>
+<script src="lib/leaflet.js"></script>
+<script src="generateur.js"></script>
+<script src="base.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
